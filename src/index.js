@@ -140,36 +140,44 @@ async function createLink(request, env) {
   return fail('Could not allocate a short link, try again.', 500);
 }
 
-async function getStats(env, row) {
+async function getStats(env, row, tzMin) {
   const now = Date.now();
-  const since = now - 14 * DAY;
-  const [total, perDay, countries, devices, oses, last] = await Promise.all([
-    env.DB.prepare('SELECT COUNT(*) AS n FROM scans WHERE slug = ?').bind(row.slug).first(),
-    env.DB.prepare('SELECT CAST(ts / 86400000 AS INTEGER) AS day, COUNT(*) AS n FROM scans WHERE slug = ? AND ts >= ? GROUP BY day')
-      .bind(row.slug, since).all(),
-    env.DB.prepare("SELECT country AS k, COUNT(*) AS n FROM scans WHERE slug = ? AND country != '' GROUP BY country ORDER BY n DESC LIMIT 5")
-      .bind(row.slug).all(),
-    env.DB.prepare("SELECT device AS k, COUNT(*) AS n FROM scans WHERE slug = ? AND device != '' GROUP BY device ORDER BY n DESC")
-      .bind(row.slug).all(),
-    env.DB.prepare("SELECT os AS k, COUNT(*) AS n FROM scans WHERE slug = ? AND os != '' GROUP BY os ORDER BY n DESC LIMIT 5")
-      .bind(row.slug).all(),
-    env.DB.prepare('SELECT MAX(ts) AS ts FROM scans WHERE slug = ?').bind(row.slug).first()
+  const off = tzMin * 60000;                 // shift so days/hours follow the owner's clock
+  const slug = row.slug;
+  const [sum, perDay, perHour, countries, regions, devices, oses, recent] = await env.DB.batch([
+    env.DB.prepare('SELECT COUNT(*) AS total, SUM(ts >= ?) AS d1, SUM(ts >= ?) AS d7, SUM(ts >= ?) AS d30, MIN(ts) AS first_ts, MAX(ts) AS last_ts FROM scans WHERE slug = ?')
+      .bind(now - DAY, now - 7 * DAY, now - 30 * DAY, slug),
+    env.DB.prepare('SELECT CAST((ts + ?) / 86400000 AS INTEGER) AS day, COUNT(*) AS n FROM scans WHERE slug = ? AND ts >= ? GROUP BY day')
+      .bind(off, slug, now - 31 * DAY),
+    env.DB.prepare('SELECT CAST(((ts + ?) % 86400000) / 3600000 AS INTEGER) AS h, COUNT(*) AS n FROM scans WHERE slug = ? GROUP BY h')
+      .bind(off, slug),
+    env.DB.prepare("SELECT country AS k, COUNT(*) AS n FROM scans WHERE slug = ? AND country != '' GROUP BY country ORDER BY n DESC LIMIT 8").bind(slug),
+    env.DB.prepare("SELECT country AS k, region, COUNT(*) AS n FROM scans WHERE slug = ? AND region != '' GROUP BY country, region ORDER BY n DESC LIMIT 6").bind(slug),
+    env.DB.prepare("SELECT device AS k, COUNT(*) AS n FROM scans WHERE slug = ? AND device != '' GROUP BY device ORDER BY n DESC").bind(slug),
+    env.DB.prepare("SELECT os AS k, COUNT(*) AS n FROM scans WHERE slug = ? AND os != '' GROUP BY os ORDER BY n DESC LIMIT 6").bind(slug),
+    env.DB.prepare('SELECT ts, country, region, device, os FROM scans WHERE slug = ? ORDER BY ts DESC LIMIT 10').bind(slug)
   ]);
+  const t = sum.results[0] || {};
   const byDay = new Map(perDay.results.map(r => [r.day, r.n]));
-  const today = Math.floor(now / DAY);
+  const today = Math.floor((now + off) / DAY);
   const days = [];
-  for (let d = today - 13; d <= today; d++) {
+  for (let d = today - 29; d <= today; d++) {
     days.push({ date: new Date(d * DAY).toISOString().slice(0, 10), n: byDay.get(d) || 0 });
   }
+  const hours = new Array(24).fill(0);
+  perHour.results.forEach(r => { if (r.h >= 0 && r.h < 24) hours[r.h] = r.n; });
   return {
-    slug: row.slug, url: row.url, name: row.name, created_at: row.created_at, updated_at: row.updated_at,
-    total: total.n, last_scan: last.ts || null,
-    days, countries: countries.results, devices: devices.results, os: oses.results
+    slug, url: row.url, name: row.name, created_at: row.created_at, updated_at: row.updated_at,
+    total: t.total || 0, d1: t.d1 || 0, d7: t.d7 || 0, d30: t.d30 || 0,
+    first_scan: t.first_ts || null, last_scan: t.last_ts || null,
+    days, hours,
+    countries: countries.results, regions: regions.results,
+    devices: devices.results, os: oses.results, recent: recent.results
   };
 }
 
 async function handleApi(request, env, ctx) {
-  const { pathname, hostname } = new URL(request.url);
+  const { pathname, hostname, searchParams } = new URL(request.url);
   const parts = pathname.split('/').filter(Boolean); // ['api','links',slug?]
   if (parts[0] !== 'api' || parts[1] !== 'links') return fail('Not found', 404);
 
@@ -182,7 +190,10 @@ async function handleApi(request, env, ctx) {
   const row = await authorize(request, env, slug);
   if (!row) return fail('Wrong or missing edit key for this link.', 401);
 
-  if (request.method === 'GET') return json(await getStats(env, row));
+  if (request.method === 'GET') {
+    const tz = Math.max(-840, Math.min(840, parseInt(searchParams.get('tz'), 10) || 0));
+    return json(await getStats(env, row, tz));
+  }
 
   if (request.method === 'PUT') {
     const body = await readBody(request);

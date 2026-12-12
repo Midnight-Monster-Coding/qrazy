@@ -413,6 +413,7 @@
       clearTimeout(scanTimer);
       setChip('idle', 'Scan test: checking…');
       scanTimer = setTimeout(scanTest, 350);
+      autoSaveDyn();
     });
   }
 
@@ -599,10 +600,13 @@
     const nameInput = $('#saveName');
     const typeNames = { url: 'Link', text: 'Text', wifi: 'Wi-Fi', contact: 'Contact', email: 'Email', phone: 'Phone' };
     const fallback = state.type === 'url' ? payload.replace(/^https?:\/\//, '').slice(0, 32) : typeNames[state.type];
+    if (isDynActive()) {
+      if (upsertDyn(nameInput.value.trim())) { nameInput.value = ''; toast('Saved to My codes.'); }
+      return;
+    }
     const col = loadCol();
-    const entry = { id: Date.now().toString(36), name: nameInput.value.trim() || fallback, type: typeNames[state.type] + (state.dynamic && state.dyn ? ' (dynamic)' : ''), ts: Date.now(), state: clone(state), thumb: thumb() };
-    const same = state.dynamic && state.dyn ? col.findIndex(x => x.state && x.state.dyn && x.state.dyn.slug === state.dyn.slug) : -1;
-    if (same >= 0) { entry.id = col[same].id; col[same] = entry; } else col.unshift(entry);
+    const entry = { id: Date.now().toString(36), name: nameInput.value.trim() || fallback, type: typeNames[state.type], ts: Date.now(), state: clone(state), thumb: thumb() };
+    col.unshift(entry);
     if (storeCol(col)) { nameInput.value = ''; renderCollection(); toast('Saved to My codes.'); }
   }
 
@@ -658,13 +662,16 @@
       const n = prompt('Name this code', col[i].name);
       if (n && n.trim()) { col[i].name = n.trim().slice(0, 40); storeCol(col); renderCollection(); }
     } else if (act === 'dup') {
+      if (col[i].state && col[i].state.dyn) { toast('A dynamic code has one short link, so it can’t be copied.'); return; }
       const copy = clone(col[i]);
       copy.id = Date.now().toString(36); copy.name += ' copy'; copy.ts = Date.now();
       col.splice(i + 1, 0, copy);
       if (storeCol(col)) renderCollection();
     } else if (act === 'del') {
+      const d = col[i].state && col[i].state.dyn;
+      if (d && !confirm('Remove this dynamic code from this browser? The link keeps working, but you will lose the edit key and can no longer change it or see its stats.')) return;
       col.splice(i, 1);
-      if (storeCol(col)) renderCollection();
+      if (storeCol(col)) { renderCollection(); if (d) vaultDel(d.slug); }
     }
   }
 
@@ -722,17 +729,100 @@
     return data;
   }
 
-  // keep the saved copy in My codes in step with the server (it holds the edit key)
-  function touchSaved() {
-    if (!state.dyn) return;
-    const col = loadCol();
-    let hit = false;
-    col.forEach(x => {
-      if (x.state && x.state.dyn && x.state.dyn.slug === state.dyn.slug) {
-        x.state.dyn = clone(state.dyn); x.state.fields.url = state.fields.url; hit = true;
-      }
+  /* The edit key is the only way to manage a dynamic link, so it is kept in three places:
+     My codes (localStorage), a separate vault (localStorage) and IndexedDB. Any one of them
+     is enough to bring the others back on the next visit. */
+  const VAULT_KEY = 'qrazy.vault.v1';
+  const vaultLoad = () => { try { return JSON.parse(localStorage.getItem(VAULT_KEY)) || {}; } catch (e) { return {}; } };
+  const vaultStore = v => { try { localStorage.setItem(VAULT_KEY, JSON.stringify(v)); } catch (e) {} };
+
+  function idb() {
+    return new Promise((res, rej) => {
+      if (!window.indexedDB) { rej(new Error('no idb')); return; }
+      const r = indexedDB.open('qrazy', 1);
+      r.onupgradeneeded = () => r.result.createObjectStore('vault', { keyPath: 'slug' });
+      r.onsuccess = () => res(r.result);
+      r.onerror = () => rej(r.error);
     });
-    if (hit) { storeCol(col); renderCollection(); }
+  }
+  async function idbPut(entry) {
+    try { const db = await idb(); db.transaction('vault', 'readwrite').objectStore('vault').put({ slug: entry.state.dyn.slug, entry }); } catch (e) {}
+  }
+  async function idbDel(slug) {
+    try { const db = await idb(); db.transaction('vault', 'readwrite').objectStore('vault').delete(slug); } catch (e) {}
+  }
+  async function idbAll() {
+    const db = await idb();
+    return new Promise((res, rej) => {
+      const q = db.transaction('vault').objectStore('vault').getAll();
+      q.onsuccess = () => res(q.result || []);
+      q.onerror = () => rej(q.error);
+    });
+  }
+
+  function vaultPut(entry) {
+    entry.upd = Date.now();
+    const v = vaultLoad(); v[entry.state.dyn.slug] = entry; vaultStore(v);
+    idbPut(entry);
+  }
+  function vaultDel(slug) {
+    const v = vaultLoad(); delete v[slug]; vaultStore(v);
+    idbDel(slug);
+  }
+
+  // On every visit: merge the vault and IndexedDB, then put back any dynamic code missing from My codes.
+  async function vaultRestore() {
+    const all = vaultLoad();
+    try {
+      (await idbAll()).forEach(r => {
+        const cur = all[r.slug];
+        if (!cur || (r.entry.upd || 0) > (cur.upd || 0)) all[r.slug] = r.entry;
+      });
+    } catch (e) {}
+    vaultStore(all);
+    Object.values(all).forEach(idbPut);
+    const col = loadCol();
+    let changed = false;
+    Object.values(all).forEach(e => {
+      if (!e.state || !e.state.dyn) return;
+      if (!col.some(x => x.state && x.state.dyn && x.state.dyn.slug === e.state.dyn.slug)) { col.unshift(e); changed = true; }
+    });
+    if (changed) { storeCol(col); renderCollection(); toast('Restored your dynamic codes.'); }
+    // ask the browser not to evict this storage when space runs low
+    if (navigator.storage && navigator.storage.persist) navigator.storage.persist().catch(() => {});
+  }
+
+  const isDynActive = () => state.type === 'url' && state.dynamic && !!state.dyn;
+
+  // Create or update the My codes entry for the current dynamic code, plus its vault copy.
+  function upsertDyn(name) {
+    if (!isDynActive()) return false;
+    const col = loadCol();
+    const i = col.findIndex(x => x.state && x.state.dyn && x.state.dyn.slug === state.dyn.slug);
+    const prev = i >= 0 ? col[i] : null;
+    let host = '';
+    try { host = new URL(state.dyn.url).hostname; } catch (e) {}
+    const entry = {
+      id: prev ? prev.id : Date.now().toString(36),
+      name: name || (prev && prev.name) || host || 'Dynamic link',
+      type: 'Link (dynamic)',
+      ts: prev ? prev.ts : Date.now(),
+      state: clone(state),
+      thumb: thumb() || (prev && prev.thumb) || ''
+    };
+    if (i >= 0) col[i] = entry; else col.unshift(entry);
+    const ok = storeCol(col);
+    vaultPut(entry);
+    if (ok) renderCollection();
+    return ok;
+  }
+
+  // Style changes to a dynamic code are saved by themselves a moment after you stop editing.
+  let autoTimer = 0;
+  function autoSaveDyn() {
+    if (!isDynActive()) return;
+    clearTimeout(autoTimer);
+    autoTimer = setTimeout(() => { if (isDynActive()) upsertDyn(''); }, 700);
   }
 
   function syncDyn() {
@@ -763,13 +853,15 @@
     const d = await api('/api/links', 'POST', { url, name: $('#saveName').value.trim() });
     state.dyn = { slug: d.slug, token: d.token, url: d.url };
     syncUI(); schedule();
-    saveCurrent();   // the edit key lives in this browser, so keep it in My codes straight away
+    upsertDyn($('#saveName').value.trim());   // the edit key lives in this browser, so keep it safe straight away
+    $('#saveName').value = '';
+    toast('Dynamic link created and saved in this browser.');
   });
 
   const dynUpdate = () => withBusy($('#dynUpdate'), async () => {
     const d = await api('/api/links/' + state.dyn.slug, 'PUT', { url: normUrl(state.fields.url) }, true);
     state.dyn.url = d.url;
-    touchSaved();
+    upsertDyn('');
     toast('Destination updated. Existing codes now go there.');
   });
 
@@ -778,7 +870,7 @@
     await api('/api/links/' + state.dyn.slug, 'DELETE', null, true);
     const slug = state.dyn.slug;
     const col = loadCol().filter(x => !(x.state && x.state.dyn && x.state.dyn.slug === slug));
-    storeCol(col); renderCollection();
+    storeCol(col); renderCollection(); vaultDel(slug);
     state.dyn = null; $('#dynStatsOut').hidden = true;
     syncUI(); schedule();
     toast('Deleted.');
@@ -790,33 +882,97 @@
   }
 
   const dynStats = () => withBusy($('#dynStats'), async () => {
-    const s = await api('/api/links/' + state.dyn.slug, 'GET', null, true);
+    const tz = -new Date().getTimezoneOffset();   // minutes east of UTC, so days and hours match the owner's clock
+    const s = await api('/api/links/' + state.dyn.slug + '?tz=' + tz, 'GET', null, true);
     const out = $('#dynStatsOut');
     out.textContent = '';
-    const line = (label, value) => {
-      const p = document.createElement('p');
-      const b = document.createElement('b'); b.textContent = label + ' ';
-      p.append(b, document.createTextNode(value));
-      out.appendChild(p);
-    };
-    line('Total scans', String(s.total));
-    line('Last scan', s.last_scan ? new Date(s.last_scan).toLocaleString() : 'none yet');
-    const max = Math.max(1, ...s.days.map(d => d.n));
-    const bars = document.createElement('div'); bars.className = 'bars';
-    s.days.forEach(d => {
-      const i = document.createElement('i');
-      i.style.height = Math.max(4, Math.round(d.n / max * 100)) + '%';
-      i.title = d.date + ': ' + d.n;
-      bars.appendChild(i);
+    const el = (tag, cls, text) => { const e = document.createElement(tag); if (cls) e.className = cls; if (text !== undefined) e.textContent = text; return e; };
+    const fmtDay = iso => new Date(iso + 'T00:00:00').toLocaleDateString(undefined, { day: 'numeric', month: 'short' });
+    const fmtTime = ts => new Date(ts).toLocaleString(undefined, { day: 'numeric', month: 'short', hour: '2-digit', minute: '2-digit' });
+
+    // headline numbers
+    const tiles = el('div', 'tiles');
+    [['Total', s.total], ['Last 24h', s.d1], ['Last 7 days', s.d7], ['Last 30 days', s.d30]].forEach(([k, v]) => {
+      const t = el('div', 'tile'); t.append(el('b', '', String(v)), el('span', '', k)); tiles.appendChild(t);
     });
-    out.appendChild(bars);
+    out.appendChild(tiles);
+
+    if (!s.total) {
+      out.appendChild(el('p', 'empty-stats', 'No scans yet. Scan the code with a phone and press Scan stats again.'));
+      out.hidden = false; return;
+    }
+
+    const peak = s.days.reduce((m, d) => d.n > m.n ? d : m, s.days[0]);
+    const facts = el('p', 'facts');
+    facts.textContent = 'First scan ' + fmtTime(s.first_scan) + '. Latest ' + fmtTime(s.last_scan) +
+      (peak.n ? '. Busiest day ' + fmtDay(peak.date) + ' with ' + peak.n + '.' : '.');
+    out.appendChild(facts);
+
+    // 30-day chart with a hover/tap readout
+    const card = (title) => { const c = el('section', 'sc'); c.appendChild(el('h4', '', title)); out.appendChild(c); return c; };
+    const dayCard = card('Scans per day, last 30 days');
+    const read = el('p', 'readout', 'Tap a bar to see the day.');
+    const max = Math.max(1, ...s.days.map(d => d.n));
+    const chart = el('div', 'chart');
+    s.days.forEach(d => {
+      const col = el('button', 'col'); col.type = 'button';
+      const bar = el('i', d.n ? 'on' : ''); bar.style.height = d.n ? Math.max(8, Math.round(d.n / max * 100)) + '%' : '3px';
+      col.appendChild(bar);
+      const show = () => { read.textContent = fmtDay(d.date) + ': ' + d.n + (d.n === 1 ? ' scan' : ' scans'); };
+      col.addEventListener('mouseenter', show); col.addEventListener('focus', show); col.addEventListener('click', show);
+      chart.appendChild(col);
+    });
+    const axis = el('div', 'axis');
+    axis.append(el('span', '', fmtDay(s.days[0].date)), el('span', '', 'max ' + max + '/day'), el('span', '', 'today'));
+    dayCard.append(read, chart, axis);
+
+    // hour of day
+    const hourCard = card('When people scan (your local time)');
+    const hmax = Math.max(1, ...s.hours);
+    const hchart = el('div', 'chart hours');
+    s.hours.forEach((n, h) => {
+      const col = el('div', 'col'); const bar = el('i', n ? 'on' : '');
+      bar.style.height = n ? Math.max(8, Math.round(n / hmax * 100)) + '%' : '3px';
+      bar.title = String(h).padStart(2, '0') + ':00 · ' + n;
+      col.appendChild(bar); hchart.appendChild(col);
+    });
+    const haxis = el('div', 'axis');
+    ['00:00', '06:00', '12:00', '18:00', '23:00'].forEach(t => haxis.appendChild(el('span', '', t)));
+    hourCard.append(hchart, haxis);
+
+    // breakdowns with proportion bars
     let names = null;
     try { names = new Intl.DisplayNames(['en'], { type: 'region' }); } catch (e) {}
     const nm = k => { try { return (names && names.of(k)) || k; } catch (e) { return k; } };
-    const list = (label, rows, f) => { if (rows.length) line(label, rows.map(r => f(r.k) + ' ' + r.n).join(' · ')); };
-    list('Countries', s.countries, nm);
-    list('Devices', s.devices, k => k);
-    list('Systems', s.os, k => k);
+    const breakdown = (title, rows, label) => {
+      if (!rows.length) return;
+      const c = card(title);
+      const top = rows[0].n;
+      rows.forEach(r => {
+        const row = el('div', 'bd');
+        const meta = el('div', 'bd-meta');
+        meta.append(el('span', '', label(r)), el('span', 'num', r.n + ' · ' + Math.round(r.n / s.total * 100) + '%'));
+        const track = el('div', 'track'); const fill = el('i'); fill.style.width = Math.max(4, Math.round(r.n / top * 100)) + '%';
+        track.appendChild(fill); row.append(meta, track); c.appendChild(row);
+      });
+    };
+    breakdown('Countries', s.countries, r => nm(r.k));
+    breakdown('Regions', s.regions, r => r.region + ', ' + nm(r.k));
+    breakdown('Devices', s.devices, r => r.k.charAt(0).toUpperCase() + r.k.slice(1));
+    breakdown('Systems', s.os, r => r.k);
+
+    // latest scans
+    if (s.recent.length) {
+      const c = card('Latest scans');
+      const ul = el('ul', 'recent');
+      s.recent.forEach(r => {
+        const li = el('li');
+        const where = [r.region, r.country ? nm(r.country) : ''].filter(Boolean).join(', ') || 'Unknown place';
+        li.append(el('span', '', fmtTime(r.ts)), el('span', '', where), el('span', '', [r.device, r.os].filter(Boolean).join(' · ')));
+        ul.appendChild(li);
+      });
+      c.appendChild(ul);
+    }
     out.hidden = false;
   });
 
@@ -1050,6 +1206,7 @@
     bind();
     syncUI();
     renderCollection();
+    vaultRestore();
     schedule();
     // re-render once the display fonts are ready so the frame label uses them
     if (document.fonts && document.fonts.load) {
