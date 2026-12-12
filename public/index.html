@@ -3,10 +3,10 @@
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
+<meta name="google-site-verification" content="HaAta5wWcuciLHY24M0pazMg8OfKJoiCrKduzLN-TZM" />
 <title>QRAZY — make it scan. make it yours.</title>
 <meta name="description" content="Free QR code generator with no login. Paste a link, put your own photo behind the code, download it.">
 <meta name="theme-color" content="#F5F0E6">
-<meta name="google-site-verification" content="HaAta5wWcuciLHY24M0pazMg8OfKJoiCrKduzLN-TZM" />
 <link rel="icon" href="favicon.ico" sizes="48x48">
 <link rel="icon" type="image/png" sizes="32x32" href="favicon-32.png">
 <link rel="icon" type="image/png" sizes="16x16" href="favicon-16.png">
@@ -20,9 +20,9 @@
 
 <div class="ticker" aria-hidden="true">
   <div class="ticker-track">
-    <span>No login</span><span>No tracking</span><span>Free PNG + SVG</span><span>Your photo stays on your device</span>
-    <span>No login</span><span>No tracking</span><span>Free PNG + SVG</span><span>Your photo stays on your device</span>
-    <span>No login</span><span>No tracking</span><span>Free PNG + SVG</span><span>Your photo stays on your device</span>
+    <span>No login</span><span>No ads, no trackers</span><span>Free PNG + SVG</span><span>Your photo stays on your device</span>
+    <span>No login</span><span>No ads, no trackers</span><span>Free PNG + SVG</span><span>Your photo stays on your device</span>
+    <span>No login</span><span>No ads, no trackers</span><span>Free PNG + SVG</span><span>Your photo stays on your device</span>
   </div>
 </div>
 
@@ -70,6 +70,18 @@
       <div class="panel" data-panel="url">
         <input class="big-input" id="mainInput" type="text" inputmode="url" autocomplete="off" spellcheck="false"
                placeholder="https://your-awesome-link.com" data-f="url" aria-label="Link">
+        <label class="check dyn-toggle"><input type="checkbox" data-k="dynamic"> Dynamic code: change the link later and see scan stats</label>
+        <div class="dyn-box" id="dynBox" hidden>
+          <p class="hint-line" id="dynHint"></p>
+          <div class="dyn-row">
+            <button class="btn small lime" id="dynCreate" type="button">Create dynamic link</button>
+            <button class="btn small lime" id="dynUpdate" type="button">Update destination</button>
+            <button class="btn small" id="dynStats" type="button">Scan stats</button>
+            <button class="btn small" id="dynKey" type="button">Copy edit key</button>
+            <button class="btn small" id="dynDelete" type="button">Delete</button>
+          </div>
+          <div class="dyn-stats" id="dynStatsOut" hidden></div>
+        </div>
       </div>
 
       <div class="panel" data-panel="text">
@@ -321,8 +333,8 @@
   <div class="about-grid">
     <h2>A little playground for your links.</h2>
     <div class="about-text">
-      <p><b>QRAZY</b> is QR plus crazy: a serious tool that refuses to look serious. It makes static QR codes. What you type is exactly what gets encoded, so the code keeps working forever and nobody can switch the destination behind your back.</p>
-      <p>Everything runs in your browser. Your link and your photo are never uploaded anywhere, and there is no account to make.</p>
+      <p><b>QRAZY</b> is QR plus crazy: a serious tool that refuses to look serious. Static codes encode exactly what you type, so they work forever and nobody can switch the destination. Dynamic codes encode a short link instead, so you can change where it points later. Only you hold the edit key, and the only thing recorded is a count of scans by time, country and device type.</p>
+      <p>Static codes are built entirely in your browser, and your photo never leaves your device. Dynamic codes send only the destination link to our server, and there is still no account to make.</p>
       <p><b>Scanning tips.</b> Keep the dots darker than the paper, leave the white border alone, and don't shrink the code below about 2 cm when you print it. If the scan test on the right says it can't read your design, make the card more opaque or the colors more different.</p>
     </div>
   </div>

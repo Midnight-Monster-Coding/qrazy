@@ -510,3 +510,11 @@ body.has-logo .needs-logo { opacity: 1; pointer-events: auto; }
   .ticker-track, .sticker, .stage.building canvas, .stage.building .scanline i, .stage.stamped .stamp { animation: none; }
   * { transition: none !important; }
 }
+/* ---------- dynamic codes ---------- */
+.dyn-toggle { margin-top: .8rem; font-size: .9rem; }
+.dyn-box { margin-top: .7rem; padding: .8rem; border: var(--line); border-radius: 10px; background: var(--paper-2); display: grid; gap: .6rem; }
+.dyn-box[hidden], .dyn-stats[hidden], .dyn-box [hidden] { display: none; }
+.dyn-row { display: flex; flex-wrap: wrap; gap: .5rem; }
+.dyn-stats { font-size: .85rem; display: grid; gap: .3rem; word-break: break-word; }
+.dyn-stats .bars { display: flex; align-items: flex-end; gap: 3px; height: 54px; margin: .3rem 0; }
+.dyn-stats .bars i { flex: 1; background: var(--tang); border: 1px solid var(--ink); min-height: 4px; }

@@ -32,7 +32,8 @@
     zoom: 100, px: 50, py: 50, dim: 0,
     label: 'SCAN ME', plate: 'square', outline: true,
     logoSize: 22, logoShape: 'circle', logoPad: true, logoMatch: true,
-    ecc: 'M', res: '2160'
+    ecc: 'M', res: '2160',
+    dynamic: false, dyn: null   // dyn = { slug, token, url } once the short link exists
   };
   const clone = o => JSON.parse(JSON.stringify(o));
   const state = clone(DEFAULTS);
@@ -127,6 +128,7 @@
     const f = state.fields;
     switch (state.type) {
       case 'url': {
+        if (state.dynamic) return state.dyn ? shortLink(state.dyn.slug) : '';
         let u = f.url.trim();
         if (!u) return '';
         if (!/^(https?:\/\/|mailto:|tel:|sms:|geo:|wifi:)/i.test(u)) u = 'https://' + u;
@@ -472,7 +474,7 @@
     else if (!st.classList.contains('pending') && !st.classList.contains('building')) $('#readyTitle').textContent = 'Your QR is ready.';
     ['dlPng', 'dlSvg', 'copyImg', 'saveBtn', 'dlMobile'].forEach(id => { $('#' + id).disabled = !live; });
     const note = $('#payloadNote');
-    if (!payload) note.textContent = '';
+    if (!payload) note.textContent = (state.type === 'url' && state.dynamic) ? 'Press “Create dynamic link” to get your short code.' : '';
     else if (state.type === 'contact' || state.type === 'wifi') note.textContent = 'Encodes ' + (state.type === 'wifi' ? 'a Wi-Fi login' : 'a contact card') + ' (' + payload.length + ' characters)';
     else note.textContent = payload.length > 90 ? payload.slice(0, 90) + '…' : payload;
   }
@@ -598,7 +600,9 @@
     const typeNames = { url: 'Link', text: 'Text', wifi: 'Wi-Fi', contact: 'Contact', email: 'Email', phone: 'Phone' };
     const fallback = state.type === 'url' ? payload.replace(/^https?:\/\//, '').slice(0, 32) : typeNames[state.type];
     const col = loadCol();
-    col.unshift({ id: Date.now().toString(36), name: nameInput.value.trim() || fallback, type: typeNames[state.type], ts: Date.now(), state: clone(state), thumb: thumb() });
+    const entry = { id: Date.now().toString(36), name: nameInput.value.trim() || fallback, type: typeNames[state.type] + (state.dynamic && state.dyn ? ' (dynamic)' : ''), ts: Date.now(), state: clone(state), thumb: thumb() };
+    const same = state.dynamic && state.dyn ? col.findIndex(x => x.state && x.state.dyn && x.state.dyn.slug === state.dyn.slug) : -1;
+    if (same >= 0) { entry.id = col[same].id; col[same] = entry; } else col.unshift(entry);
     if (storeCol(col)) { nameInput.value = ''; renderCollection(); toast('Saved to My codes.'); }
   }
 
@@ -645,6 +649,8 @@
       const saved = clone(col[i].state);
       Object.assign(state, saved);
       state.fields = Object.assign(clone(DEFAULTS.fields), saved.fields);
+      state.dynamic = !!saved.dynamic; state.dyn = saved.dyn || null;
+      $('#dynStatsOut').hidden = true;
       syncUI(); schedule();
       $('#generator').scrollIntoView({ behavior: 'smooth' });
       toast(photo ? 'Opened. Your current photo is still behind it.' : 'Opened. Photos aren’t saved, so drop yours back in.');
@@ -695,6 +701,124 @@
     }
     syncUI(); schedule();
   }
+
+  /* ---------------------------------------------------------- dynamic codes */
+  const shortLink = slug => location.origin + '/r/' + slug;
+
+  function normUrl(u) {
+    u = (u || '').trim();
+    if (!u) return '';
+    return /^[a-z][a-z0-9+.-]*:/i.test(u) ? u : 'https://' + u;
+  }
+
+  async function api(path, method, body, auth) {
+    const headers = { 'Content-Type': 'application/json' };
+    if (auth && state.dyn) headers.Authorization = 'Bearer ' + state.dyn.token;
+    let res;
+    try { res = await fetch(path, { method, headers, body: body ? JSON.stringify(body) : undefined }); }
+    catch (e) { throw new Error('No connection to the server.'); }
+    const data = await res.json().catch(() => ({}));
+    if (!res.ok) throw new Error(data.error || 'Something went wrong.');
+    return data;
+  }
+
+  // keep the saved copy in My codes in step with the server (it holds the edit key)
+  function touchSaved() {
+    if (!state.dyn) return;
+    const col = loadCol();
+    let hit = false;
+    col.forEach(x => {
+      if (x.state && x.state.dyn && x.state.dyn.slug === state.dyn.slug) {
+        x.state.dyn = clone(state.dyn); x.state.fields.url = state.fields.url; hit = true;
+      }
+    });
+    if (hit) { storeCol(col); renderCollection(); }
+  }
+
+  function syncDyn() {
+    const on = state.type === 'url' && state.dynamic;
+    $('.dyn-toggle').style.display = state.type === 'url' ? '' : 'none';
+    const box = $('#dynBox');
+    box.hidden = !on;
+    if (!on) return;
+    const has = !!state.dyn;
+    const changed = has && normUrl(state.fields.url) !== state.dyn.url;
+    $('#dynCreate').hidden = has;
+    ['dynUpdate', 'dynStats', 'dynKey', 'dynDelete'].forEach(id => { $('#' + id).hidden = !has; });
+    $('#dynUpdate').disabled = !changed;
+    $('#dynHint').textContent = has
+      ? 'Scanning goes to ' + state.dyn.url + (changed ? '. Press Update to point it at the new link. The printed code never changes.' : '. Edit the link above to change where it points.')
+      : 'This makes a short link (' + location.host + '/r/…). The code you download points at it, so you can change the destination later without reprinting.';
+  }
+
+  async function withBusy(btn, fn) {
+    btn.disabled = true;
+    try { await fn(); } catch (e) { toast(e.message); }
+    finally { btn.disabled = false; syncDyn(); }
+  }
+
+  const dynCreate = () => withBusy($('#dynCreate'), async () => {
+    const url = normUrl(state.fields.url);
+    if (!url) { toast('Paste the destination link first.'); return; }
+    const d = await api('/api/links', 'POST', { url, name: $('#saveName').value.trim() });
+    state.dyn = { slug: d.slug, token: d.token, url: d.url };
+    syncUI(); schedule();
+    saveCurrent();   // the edit key lives in this browser, so keep it in My codes straight away
+  });
+
+  const dynUpdate = () => withBusy($('#dynUpdate'), async () => {
+    const d = await api('/api/links/' + state.dyn.slug, 'PUT', { url: normUrl(state.fields.url) }, true);
+    state.dyn.url = d.url;
+    touchSaved();
+    toast('Destination updated. Existing codes now go there.');
+  });
+
+  const dynDelete = () => withBusy($('#dynDelete'), async () => {
+    if (!confirm('Delete this dynamic link? Every printed copy of the code will stop working.')) return;
+    await api('/api/links/' + state.dyn.slug, 'DELETE', null, true);
+    const slug = state.dyn.slug;
+    const col = loadCol().filter(x => !(x.state && x.state.dyn && x.state.dyn.slug === slug));
+    storeCol(col); renderCollection();
+    state.dyn = null; $('#dynStatsOut').hidden = true;
+    syncUI(); schedule();
+    toast('Deleted.');
+  });
+
+  function dynKey() {
+    const key = state.dyn.slug + '.' + state.dyn.token;
+    if (navigator.clipboard) navigator.clipboard.writeText(key).then(() => toast('Edit key copied. Keep it somewhere safe.'), () => toast('Couldn’t copy.'));
+  }
+
+  const dynStats = () => withBusy($('#dynStats'), async () => {
+    const s = await api('/api/links/' + state.dyn.slug, 'GET', null, true);
+    const out = $('#dynStatsOut');
+    out.textContent = '';
+    const line = (label, value) => {
+      const p = document.createElement('p');
+      const b = document.createElement('b'); b.textContent = label + ' ';
+      p.append(b, document.createTextNode(value));
+      out.appendChild(p);
+    };
+    line('Total scans', String(s.total));
+    line('Last scan', s.last_scan ? new Date(s.last_scan).toLocaleString() : 'none yet');
+    const max = Math.max(1, ...s.days.map(d => d.n));
+    const bars = document.createElement('div'); bars.className = 'bars';
+    s.days.forEach(d => {
+      const i = document.createElement('i');
+      i.style.height = Math.max(4, Math.round(d.n / max * 100)) + '%';
+      i.title = d.date + ': ' + d.n;
+      bars.appendChild(i);
+    });
+    out.appendChild(bars);
+    let names = null;
+    try { names = new Intl.DisplayNames(['en'], { type: 'region' }); } catch (e) {}
+    const nm = k => { try { return (names && names.of(k)) || k; } catch (e) { return k; } };
+    const list = (label, rows, f) => { if (rows.length) line(label, rows.map(r => f(r.k) + ' ' + r.n).join(' · ')); };
+    list('Countries', s.countries, nm);
+    list('Devices', s.devices, k => k);
+    list('Systems', s.os, k => k);
+    out.hidden = false;
+  });
 
   /* ---------------------------------------------------------------- presets */
   const PRESETS = {
@@ -767,6 +891,7 @@
     document.body.classList.toggle('has-logo', !!logoImg);
     const ec = $('[data-chip="ecc"]');
     if (ec) ec.classList.toggle('locked', !!logoImg);
+    syncDyn();
   }
 
   /* ----------------------------------------------------------------- photo */
@@ -849,6 +974,7 @@
     $$('[data-f]').forEach(el => {
       const handler = () => {
         state.fields[el.dataset.f] = el.type === 'checkbox' ? el.checked : el.value;
+        if (el.dataset.f === 'url') syncDyn();
         schedule();
       };
       el.addEventListener('input', handler);
@@ -907,6 +1033,13 @@
     $('#dlSvg').addEventListener('click', downloadSVG);
     $('#copyImg').addEventListener('click', copyImage);
     $('#saveBtn').addEventListener('click', saveCurrent);
+
+    // dynamic codes
+    $('#dynCreate').addEventListener('click', dynCreate);
+    $('#dynUpdate').addEventListener('click', dynUpdate);
+    $('#dynStats').addEventListener('click', dynStats);
+    $('#dynKey').addEventListener('click', dynKey);
+    $('#dynDelete').addEventListener('click', dynDelete);
   }
 
   /* ------------------------------------------------------------------ boot */

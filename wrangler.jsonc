@@ -1,5 +1,17 @@
 {
   "name": "qrazy",
+  "main": "src/index.js",
   "compatibility_date": "2026-12-12",
-  "assets": { "directory": "./public" }
+  "assets": {
+    "directory": "./public",
+    "binding": "ASSETS",
+    "run_worker_first": ["/r/*", "/api/*"]
+  },
+"d1_databases": [
+  {
+    "binding": "DB",
+    "database_name": "qrazy-db",
+    "database_id": "83c7585b-06f3-4192-b42f-a0596bd1027b"
+  }
+]
 }
