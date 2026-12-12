@@ -1,0 +1,341 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>QRAZY — make it scan. make it yours.</title>
+<meta name="description" content="Free QR code generator with no login. Paste a link, put your own photo behind the code, download it.">
+<meta name="theme-color" content="#F5F0E6">
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+<link href="https://fonts.googleapis.com/css2?family=DM+Sans:wght@400;500;700&family=IBM+Plex+Mono:wght@400;500&family=Space+Grotesk:wght@500;700&display=swap" rel="stylesheet">
+<link rel="stylesheet" href="style.css">
+</head>
+<body>
+
+<div class="ticker" aria-hidden="true">
+  <div class="ticker-track">
+    <span>No login</span><span>No tracking</span><span>Free PNG + SVG</span><span>Your photo stays on your device</span>
+    <span>No login</span><span>No tracking</span><span>Free PNG + SVG</span><span>Your photo stays on your device</span>
+    <span>No login</span><span>No tracking</span><span>Free PNG + SVG</span><span>Your photo stays on your device</span>
+  </div>
+</div>
+
+<header class="top">
+  <a class="logo" href="#top" id="top" title="QRAZY = QR + crazy" aria-label="QRAZY, QR plus crazy"><span class="qr">QR</span>AZY<sup>®</sup></a>
+  <nav aria-label="Main">
+    <a href="#generator">Generator</a>
+    <a href="#codes">My codes</a>
+    <a href="#about">About</a>
+  </nav>
+</header>
+
+<section class="hero">
+  <div class="hero-copy">
+    <p class="kicker">Your links, but make them scannable.</p>
+    <h1>Make it scan.<br>Make it <span class="scribble">yours.</span></h1>
+    <p class="lede">Paste a link, drop a photo behind it, download. No account, no email, no watermark.</p>
+    <p class="meaning"><span class="qr">QR</span> + crazy = QRAZY. Scannable, just a little unhinged.</p>
+  </div>
+  <ol class="hero-steps">
+    <li><b>Paste</b><span>A link, text, Wi-Fi, contact — anything.</span></li>
+    <li><b>Customize</b><span>Colors, shapes, frames, your photo and your logo.</span></li>
+    <li><b>Download</b><span>PNG or SVG, free, as big as you like.</span></li>
+  </ol>
+  <div class="sticker" aria-hidden="true">free<br>forever<br>✦</div>
+</section>
+
+<main class="studio" id="generator">
+
+  <!-- ============ EDITOR ============ -->
+  <div class="editor">
+
+    <section class="card source">
+      <h2 class="label">What are we turning into a QR?</h2>
+
+      <div class="tabs" role="tablist" aria-label="Content type">
+        <button role="tab" data-type="url">URL</button>
+        <button role="tab" data-type="text">Text</button>
+        <button role="tab" data-type="wifi">Wi-Fi</button>
+        <button role="tab" data-type="contact">Contact</button>
+        <button role="tab" data-type="email">Email</button>
+        <button role="tab" data-type="phone">Phone</button>
+      </div>
+
+      <div class="panel" data-panel="url">
+        <input class="big-input" id="mainInput" type="text" inputmode="url" autocomplete="off" spellcheck="false"
+               placeholder="https://your-awesome-link.com" data-f="url" aria-label="Link">
+      </div>
+
+      <div class="panel" data-panel="text">
+        <textarea rows="3" placeholder="Anything you want people to read when they scan" data-f="text" aria-label="Text"></textarea>
+      </div>
+
+      <div class="panel grid2" data-panel="wifi">
+        <label>Network name<input type="text" data-f="ssid" autocomplete="off" placeholder="Home-5G"></label>
+        <label>Password<input type="text" data-f="wpass" autocomplete="off" placeholder="••••••••"></label>
+        <label>Security
+          <select data-f="wenc">
+            <option value="WPA">WPA / WPA2 / WPA3</option>
+            <option value="WEP">WEP</option>
+            <option value="nopass">Open (no password)</option>
+          </select>
+        </label>
+        <label class="check"><input type="checkbox" data-f="whidden"> Hidden network</label>
+      </div>
+
+      <div class="panel grid2" data-panel="contact">
+        <label>Full name<input type="text" data-f="cname" autocomplete="off" placeholder="Asha Rao"></label>
+        <label>Organization<input type="text" data-f="corg" autocomplete="off" placeholder="Studio name"></label>
+        <label>Phone<input type="tel" data-f="cphone" autocomplete="off" placeholder="+91 98765 43210"></label>
+        <label>Email<input type="email" data-f="cemail" autocomplete="off" placeholder="hello@example.com"></label>
+        <label class="span2">Website<input type="text" data-f="curl" autocomplete="off" placeholder="example.com"></label>
+      </div>
+
+      <div class="panel grid2" data-panel="email">
+        <label class="span2">To<input type="email" data-f="eto" autocomplete="off" placeholder="hello@example.com"></label>
+        <label class="span2">Subject<input type="text" data-f="esub" autocomplete="off" placeholder="Hi there"></label>
+        <label class="span2">Message<textarea rows="2" data-f="ebody" placeholder="Optional"></textarea></label>
+      </div>
+
+      <div class="panel" data-panel="phone">
+        <input class="big-input" type="tel" inputmode="tel" autocomplete="off" placeholder="+91 98765 43210" data-f="phone" aria-label="Phone number">
+      </div>
+
+      <p class="note" id="payloadNote" aria-live="polite"></p>
+    </section>
+
+    <section class="card presets">
+      <div class="presets-head">
+        <h2 class="label">Pick a personality</h2>
+        <button class="btn small lime" id="shuffle" type="button" title="Random, but matching colors">Shuffle ⟳</button>
+      </div>
+      <div class="chips wrap" id="presetChips"></div>
+    </section>
+
+    <!-- 01 -->
+    <details class="lab card" open>
+      <summary><span class="num">01</span><span class="ttl">Photo lab</span><em>put your photo behind it</em></summary>
+      <div class="lab-body">
+        <label class="drop" id="drop">
+          <input type="file" id="photoInput" accept="image/*" hidden>
+          <span class="drop-main" id="dropMain">Drop a photo here, or click to choose</span>
+          <span class="drop-sub" id="dropSub">JPG, PNG, WebP. You can also paste one. It never leaves your device.</span>
+        </label>
+        <div class="row-actions">
+          <button class="btn small" id="removePhoto" type="button">Remove photo</button>
+        </div>
+
+        <div class="needs-photo">
+          <div class="slider"><label for="zoom">Zoom</label><input type="range" id="zoom" data-k="zoom" min="100" max="300" step="1"><output data-out="zoom" data-unit="%"></output></div>
+          <div class="slider"><label for="px">Move left / right</label><input type="range" id="px" data-k="px" min="0" max="100"><output data-out="px" data-unit="%"></output></div>
+          <div class="slider"><label for="py">Move up / down</label><input type="range" id="py" data-k="py" min="0" max="100"><output data-out="py" data-unit="%"></output></div>
+          <div class="slider"><label for="dim">Darken photo</label><input type="range" id="dim" data-k="dim" min="0" max="70"><output data-out="dim" data-unit="%"></output></div>
+          <div class="slider"><label for="plateOpacity">QR card opacity</label><input type="range" id="plateOpacity" data-k="plateOpacity" min="40" max="100"><output data-out="plateOpacity" data-unit="%"></output></div>
+          <p class="hint-line">Lower the card opacity to let the photo show through. The scan test on the right tells you if it still works.</p>
+        </div>
+
+        <div class="field-row">
+          <span class="field-name">Canvas shape</span>
+          <div class="chips" data-chip="ratio">
+            <button data-v="1:1">Square 1:1</button>
+            <button data-v="4:5">Post 4:5</button>
+            <button data-v="9:16">Story 9:16</button>
+          </div>
+        </div>
+        <div class="slider"><label for="scale">QR size</label><input type="range" id="scale" data-k="scale" min="40" max="92"><output data-out="scale" data-unit="%"></output></div>
+      </div>
+    </details>
+
+    <!-- 02 Brand it -->
+    <details class="lab card">
+      <summary><span class="num">02</span><span class="ttl">Brand it</span><em>your logo in the middle</em></summary>
+      <div class="lab-body">
+        <label class="drop" id="logoDrop">
+          <input type="file" id="logoInput" accept="image/*" hidden>
+          <span class="drop-main" id="logoMain">Drop your logo here, or click to choose</span>
+          <span class="drop-sub" id="logoSub">A PNG with a transparent background looks best. The colors of the code will match it.</span>
+        </label>
+        <div class="logo-actions">
+          <button class="btn small lime" id="matchLogo" type="button">Match colors to logo</button>
+          <button class="btn small" id="removeLogo" type="button">Remove logo</button>
+        </div>
+
+        <div class="needs-logo">
+          <div class="slider"><label for="logoSize">Logo size</label><input type="range" id="logoSize" data-k="logoSize" min="10" max="30"><output data-out="logoSize" data-unit="%"></output></div>
+          <div class="field-row">
+            <span class="field-name">Logo shape</span>
+            <div class="chips" data-chip="logoShape">
+              <button data-v="circle">Circle</button>
+              <button data-v="rounded">Rounded</button>
+              <button data-v="square">Square</button>
+            </div>
+          </div>
+          <label class="check"><input type="checkbox" data-k="logoPad"> Paper ring behind the logo</label>
+          <label class="check"><input type="checkbox" data-k="logoMatch"> Match colors automatically when I add a logo</label>
+          <p class="hint-line">Bigger logos hide more of the code. Error correction is locked to H while a logo is in the middle, and the scan test checks the result.</p>
+        </div>
+      </div>
+    </details>
+
+    <!-- 03 -->
+    <details class="lab card">
+      <summary><span class="num">03</span><span class="ttl">Pattern lab</span><em>the little squares</em></summary>
+      <div class="lab-body">
+        <div class="chips" data-chip="dots">
+          <button data-v="square">Square</button>
+          <button data-v="rounded">Rounded</button>
+          <button data-v="dots">Dots</button>
+          <button data-v="diamond">Diamond</button>
+        </div>
+      </div>
+    </details>
+
+    <!-- 03 -->
+    <details class="lab card">
+      <summary><span class="num">04</span><span class="ttl">Eye studio</span><em>the three big corners</em></summary>
+      <div class="lab-body">
+        <div class="chips" data-chip="eyes">
+          <button data-v="square">Square</button>
+          <button data-v="rounded">Rounded</button>
+          <button data-v="circle">Circle</button>
+          <button data-v="leaf">Leaf</button>
+        </div>
+        <div class="color-row">
+          <label>Eye color <input type="color" data-k="eyeColor"></label>
+        </div>
+      </div>
+    </details>
+
+    <!-- 04 -->
+    <details class="lab card">
+      <summary><span class="num">05</span><span class="ttl">Color lab</span><em>keep it dark on light</em></summary>
+      <div class="lab-body">
+        <div class="color-row">
+          <label>Dots <input type="color" data-k="fg"></label>
+          <label>Paper <input type="color" data-k="bg"></label>
+        </div>
+        <div class="color-row">
+          <label class="check"><input type="checkbox" data-k="grad"> Gradient dots</label>
+          <label id="gradRow">Ends in <input type="color" data-k="fg2"></label>
+        </div>
+        <label class="check"><input type="checkbox" data-k="transparent"> Transparent background (only without a photo)</label>
+      </div>
+    </details>
+
+    <!-- 05 -->
+    <details class="lab card">
+      <summary><span class="num">06</span><span class="ttl">Frame it</span><em>a label under the code</em></summary>
+      <div class="lab-body">
+        <label>Label text
+          <input type="text" data-k="label" maxlength="24" placeholder="SCAN ME" autocomplete="off">
+        </label>
+        <div class="chips wrap quick-labels">
+          <button type="button" data-label="SCAN ME">Scan me</button>
+          <button type="button" data-label="OPEN HERE">Open here</button>
+          <button type="button" data-label="MENU">Menu</button>
+          <button type="button" data-label="SAY HI">Say hi</button>
+          <button type="button" data-label="">No label</button>
+        </div>
+        <div class="field-row">
+          <span class="field-name">Corners</span>
+          <div class="chips" data-chip="plate">
+            <button data-v="square">Square</button>
+            <button data-v="round">Round</button>
+          </div>
+        </div>
+        <label class="check"><input type="checkbox" data-k="outline"> Ink outline and hard shadow</label>
+      </div>
+    </details>
+
+    <!-- 06 -->
+    <details class="lab card">
+      <summary><span class="num">07</span><span class="ttl">Fine tuning</span><em>for the print nerds</em></summary>
+      <div class="lab-body">
+        <div class="field-row">
+          <span class="field-name">Error correction</span>
+          <div class="chips" data-chip="ecc">
+            <button data-v="L" title="Recovers about 7% damage">L</button>
+            <button data-v="M" title="Recovers about 15% damage">M</button>
+            <button data-v="Q" title="Recovers about 25% damage">Q</button>
+            <button data-v="H" title="Recovers about 30% damage">H</button>
+          </div>
+        </div>
+        <p class="hint-line">Higher means more forgiving of busy photos and scratches, but the code gets denser. With a logo in the middle it is always H.</p>
+        <label>Download width
+          <select data-k="res">
+            <option value="1080">1080 px — screens</option>
+            <option value="2160">2160 px — sharp</option>
+            <option value="3600">3600 px — print</option>
+          </select>
+        </label>
+      </div>
+    </details>
+  </div>
+
+  <!-- ============ PREVIEW ============ -->
+  <aside class="preview" aria-label="Live preview">
+    <div class="stage" id="stage">
+      <div class="canvas-wrap">
+        <canvas id="qrCanvas" aria-label="Your QR code preview"></canvas>
+        <div class="scanline" aria-hidden="true"><i></i></div>
+      </div>
+      <span class="sample-tag" id="sampleTag">sample — paste something</span>
+      <span class="stamp" aria-hidden="true">Generated ✓</span>
+    </div>
+
+    <div class="ready">
+      <h2 id="readyTitle">Your QR is waiting.</h2>
+      <span class="scan-chip" id="scanChip" data-state="idle">Scan test: idle</span>
+    </div>
+    <ul class="hints" id="hints" aria-live="polite"></ul>
+
+    <div class="actions">
+      <button class="btn primary" id="dlPng" type="button" disabled>Download PNG ↓</button>
+      <button class="btn" id="dlSvg" type="button" disabled>SVG</button>
+      <button class="btn" id="copyImg" type="button" disabled>Copy</button>
+    </div>
+    <p class="fine">SVG is the plain code on its own, with no photo or label. Perfect for print.</p>
+
+    <div class="save-row">
+      <input type="text" id="saveName" placeholder="Name this code (optional)" maxlength="40" autocomplete="off">
+      <button class="btn lime" id="saveBtn" type="button" disabled>Save to my codes</button>
+    </div>
+  </aside>
+</main>
+
+<section class="codes" id="codes">
+  <div class="section-head">
+    <h2>My codes</h2>
+    <p>Saved in this browser only. Styles are saved, photos and logos are not — drop them back in when you open one.</p>
+  </div>
+  <div class="collection" id="collection"></div>
+</section>
+
+<section class="about" id="about">
+  <div class="about-grid">
+    <h2>A little playground for your links.</h2>
+    <div class="about-text">
+      <p><b>QRAZY</b> is QR plus crazy: a serious tool that refuses to look serious. It makes static QR codes. What you type is exactly what gets encoded, so the code keeps working forever and nobody can switch the destination behind your back.</p>
+      <p>Everything runs in your browser. Your link and your photo are never uploaded anywhere, and there is no account to make.</p>
+      <p><b>Scanning tips.</b> Keep the dots darker than the paper, leave the white border alone, and don't shrink the code below about 2 cm when you print it. If the scan test on the right says it can't read your design, make the card more opaque or the colors more different.</p>
+    </div>
+  </div>
+</section>
+
+<footer class="foot">
+  <span>Developed by <b>IAB</b></span>
+  <span>Made for the curious. © 2026 QRAZY</span>
+</footer>
+
+<div class="mobile-bar">
+  <button class="btn primary" id="dlMobile" type="button" disabled>Download PNG ↓</button>
+</div>
+
+<div class="toast" id="toast" role="status" aria-live="polite"></div>
+
+<script src="https://cdnjs.cloudflare.com/ajax/libs/qrcode-generator/1.4.4/qrcode.min.js"></script>
+<script src="https://cdn.jsdelivr.net/npm/jsqr@1.4.0/dist/jsQR.js"></script>
+<script src="app.js"></script>
+</body>
+</html>
