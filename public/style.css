@@ -616,8 +616,66 @@ body.manage .editor > :not(#managePanel), body.manage .save-row, body.manage .hi
 
 @media (max-width: 520px) {
   .dyn-stats .tiles { grid-template-columns: repeat(2, 1fr); }
-  .dyn-stats .quick { grid-template-columns: 1fr; }
+  .dyn-stats .quick { gap: .35rem; }
+  .dyn-stats .fact { padding: .4rem .45rem; }
+  .dyn-stats .fact b { font-size: .85rem; }
   .dyn-stats .recent li { grid-template-columns: 1fr; gap: 0; }
   .copy-row { flex-wrap: wrap; }
   .copy-row input { flex-basis: 100%; }
+}
+
+/* ---------- fix: the empty toast used to peek above the bottom edge as a black bar ---------- */
+.toast {
+  bottom: calc(1.2rem + env(safe-area-inset-bottom, 0px));
+  visibility: hidden; opacity: 0; pointer-events: none;
+  transform: translate(-50%, calc(100% + 3rem));
+  transition: transform .25s, opacity .2s, visibility 0s linear .25s;
+}
+.toast.show { visibility: visible; opacity: 1; transform: translate(-50%, 0); transition: transform .25s, opacity .2s, visibility 0s; }
+
+/* ---------- phones and tablets ---------- */
+html { -webkit-text-size-adjust: 100%; text-size-adjust: 100%; touch-action: manipulation; }
+body { overflow-x: clip; }
+button, a, label, summary, select, input, .tabs button { touch-action: manipulation; -webkit-tap-highlight-color: transparent; }
+img, canvas, svg { max-width: 100%; }
+
+@media (max-width: 920px) {
+  .toast { bottom: calc(5.4rem + env(safe-area-inset-bottom, 0px)); }
+  .top nav { flex-wrap: wrap; justify-content: flex-end; row-gap: .3rem; }
+}
+
+/* a 16px minimum stops iOS from zooming into a field when you tap it */
+@media (max-width: 920px), (pointer: coarse) {
+  input[type="text"], input[type="email"], input[type="tel"], input[type="url"], textarea, select, .copy-row input { font-size: 16px; }
+}
+
+/* thumb-sized targets */
+@media (pointer: coarse) {
+  .btn { min-height: 44px; }
+  .btn.small, .tabs button, .chips button, .dyn-stats .seg button { min-height: 40px; }
+  .copy-row .btn { justify-content: center; }
+  .check { min-height: 44px; }
+  .check input { width: 1.4rem; height: 1.4rem; }
+  input[type="range"] { min-height: 32px; }
+  .lab summary { min-height: 48px; }
+}
+
+@media (max-width: 560px) {
+  .kicker { padding-right: 5.2rem; }                      /* keep the sticker off the first line */
+  .sticker { width: 4.6rem; height: 4.6rem; font-size: .72rem; top: .8rem; right: .8rem; }
+  .collection { grid-template-columns: repeat(2, minmax(0, 1fr)); gap: .7rem; }
+  .item .ops { padding: .4rem .5rem .6rem; gap: .25rem; }
+  .item .ops { display: grid; grid-template-columns: 1fr 1fr; }
+  .item .ops .btn { padding: .35rem .3rem; font-size: .72rem; width: 100%; min-height: 38px; }
+  .item .meta { padding: .5rem .55rem .1rem; }
+  .manage { padding: .9rem; }
+  .copy-row { flex-wrap: wrap; }
+  .copy-row input { flex-basis: 100%; }
+  .copy-row .btn { flex: 1; }
+  .stats-head { flex-wrap: wrap; }
+  .stats-head .label { flex-basis: 100%; }
+  .stats-head .stats-at { flex: 1; }
+  .manage-actions .btn { flex: 1; }
+  .manage-foot .btn { flex: 1; }
+  .dyn-stats .tile b { font-size: 1.6rem; }
 }

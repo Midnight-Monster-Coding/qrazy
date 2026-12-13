@@ -1124,12 +1124,12 @@
 
     // three quick facts
     const facts = mk('div', 'quick');
-    const fact = (k, v) => { if (!v) return; const f = mk('div', 'fact'); f.append(mk('span', '', k), mk('b', '', v)); facts.appendChild(f); };
+    const fact = (k, v, sub) => { if (!v) return; const f = mk('div', 'fact'); f.append(mk('span', '', k), mk('b', '', v)); if (sub) f.appendChild(mk('em', '', sub)); facts.appendChild(f); };
     const cTot = s.countries.reduce((a, r) => a + r.n, 0), dTot = s.devices.reduce((a, r) => a + r.n, 0);
-    fact('Top country', s.countries[0] ? nm(s.countries[0].k) + ' · ' + pct(s.countries[0].n, cTot) : '');
-    fact('Top device', s.devices[0] ? cap(s.devices[0].k) + ' · ' + pct(s.devices[0].n, dTot) : '');
+    fact('Top country', s.countries[0] ? nm(s.countries[0].k) : '', s.countries[0] ? pct(s.countries[0].n, cTot) + ' of scans' : '');
+    fact('Top device', s.devices[0] ? cap(s.devices[0].k) : '', s.devices[0] ? pct(s.devices[0].n, dTot) + ' of scans' : '');
     const hmax = Math.max(...s.hours);
-    fact('Busiest hour', hmax ? hourName(s.hours.indexOf(hmax)) : '');
+    fact('Busiest hour', hmax ? hourName(s.hours.indexOf(hmax)) : '', hmax ? hmax + (hmax === 1 ? ' scan' : ' scans') : '');
     out.appendChild(facts);
 
     /* ---------- everything else, folded away ---------- */
@@ -1216,6 +1216,17 @@
     if (keepOpen) out.querySelector('details.more').open = true;
     $('#statsAt').textContent = 'Updated ' + new Date().toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' });
   });
+
+  /* ---------------------------------------------------------- no accidental zoom */
+  // iOS Safari ignores user-scalable=no for pinch, so block the gesture events as well.
+  ['gesturestart', 'gesturechange', 'gestureend'].forEach(t => document.addEventListener(t, e => e.preventDefault()));
+  document.addEventListener('touchmove', e => { if (e.touches && e.touches.length > 1) e.preventDefault(); }, { passive: false });
+  let lastTouchEnd = 0;   // belt and braces for browsers that still zoom on a quick second tap
+  document.addEventListener('touchend', e => {
+    const t = Date.now();
+    if (t - lastTouchEnd < 300 && !/^(INPUT|TEXTAREA|SELECT)$/.test(e.target.tagName)) e.preventDefault();
+    lastTouchEnd = t;
+  }, { passive: false });
 
   /* ---------------------------------------------------------------- presets */
   const PRESETS = {
