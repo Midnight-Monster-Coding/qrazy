@@ -41,6 +41,8 @@
   let photo = null, photoURL = '';
   let logoImg = null, logoData = '', eccBefore = 'M';
   let qrKey = '', qrObj = null;
+  let manageMode = false;   // dynamic codes get their own screen
+  let skipAnim = false;     // opening something that already exists must not replay the build animation
 
   const canvas = $('#qrCanvas');
 
@@ -408,12 +410,12 @@
       raf = 0;
       lastInfo = render(canvas, PREVIEW_W);
       const p = currentPayload();
-      if (p !== lastAnimPayload) { lastAnimPayload = p; onPayloadChange(p); }
+      if (p !== lastAnimPayload) { lastAnimPayload = p; if (skipAnim) instantStamp(); else onPayloadChange(p); }
+      skipAnim = false;
       updateStatus();
       clearTimeout(scanTimer);
       setChip('idle', 'Scan test: checking…');
       scanTimer = setTimeout(scanTest, 350);
-      autoSaveDyn();
     });
   }
 
@@ -430,7 +432,9 @@
     if (typeof jsQR !== 'function') { scanResult = 'idle'; setChip('idle', 'Scan test unavailable'); updateHints(); return; }
     const flat = flatten(canvas);
     const img = flat.getContext('2d').getImageData(0, 0, flat.width, flat.height);
-    const res = jsQR(img.data, img.width, img.height, { inversionAttempts: 'attemptBoth' });
+    let res = null;
+    try { res = jsQR(img.data, img.width, img.height, { inversionAttempts: 'attemptBoth' }); }
+    catch (e) { scanResult = 'idle'; setChip('idle', 'Scan test unavailable'); updateHints(); return; }
     const expected = lastInfo.payload || SAMPLE;
     if (res && res.data === expected) { scanResult = 'ok'; setChip('ok', '✓ Scans fine'); }
     else if (res) { scanResult = 'warn'; setChip('warn', 'Scans, content differs'); }
@@ -622,25 +626,38 @@
       return;
     }
     col.forEach(item => {
+      const dyn = item.state && item.state.dyn;
       const el = document.createElement('article');
-      el.className = 'item';
+      el.className = 'item' + (dyn ? ' dynamic' : '');
+      const thumbWrap = document.createElement('div');
+      thumbWrap.className = 'thumb';
       const img = document.createElement('img');
       img.alt = 'QR code: ' + item.name;
       img.src = item.thumb || '';
+      thumbWrap.appendChild(img);
+      if (dyn) {
+        const pill = document.createElement('span');
+        pill.className = 'pill'; pill.textContent = '⚡ Dynamic';
+        thumbWrap.appendChild(pill);
+      }
       const meta = document.createElement('div');
       meta.className = 'meta';
       const b = document.createElement('b'); b.textContent = item.name;
-      const s = document.createElement('span'); s.textContent = item.type + ' · ' + new Date(item.ts).toLocaleDateString();
+      const s = document.createElement('span');
+      s.textContent = (dyn ? '/r/' + dyn.slug : item.type) + ' · ' + new Date(item.ts).toLocaleDateString();
       meta.append(b, s);
       const ops = document.createElement('div');
       ops.className = 'ops';
-      [['Open', 'open'], ['Rename', 'rename'], ['Copy', 'dup'], ['Delete', 'del']].forEach(([t, act]) => {
+      const buttons = dyn
+        ? [['Manage', 'open'], ['Rename', 'rename'], ['Duplicate', 'dup'], ['Delete', 'del']]
+        : [['Open', 'open'], ['Rename', 'rename'], ['Copy', 'dup'], ['Delete', 'del']];
+      buttons.forEach(([t, act]) => {
         const btn = document.createElement('button');
-        btn.className = 'btn small'; btn.type = 'button'; btn.textContent = t;
+        btn.className = 'btn small' + (dyn && act === 'open' ? ' lime' : ''); btn.type = 'button'; btn.textContent = t;
         btn.addEventListener('click', () => collectionAction(act, item.id));
         ops.appendChild(btn);
       });
-      el.append(img, meta, ops);
+      el.append(thumbWrap, meta, ops);
       box.appendChild(el);
     });
   }
@@ -650,19 +667,24 @@
     const i = col.findIndex(x => x.id === id);
     if (i < 0) return;
     if (act === 'open') {
+      if (col[i].state && col[i].state.dyn) { openDynamic(col[i]); return; }
+      skipAnim = true;
+      if (manageMode) { manageMode = false; removePhoto(); removeLogo(); }
       const saved = clone(col[i].state);
       Object.assign(state, saved);
       state.fields = Object.assign(clone(DEFAULTS.fields), saved.fields);
       state.dynamic = !!saved.dynamic; state.dyn = saved.dyn || null;
-      $('#dynStatsOut').hidden = true;
       syncUI(); schedule();
       $('#generator').scrollIntoView({ behavior: 'smooth' });
       toast(photo ? 'Opened. Your current photo is still behind it.' : 'Opened. Photos aren’t saved, so drop yours back in.');
     } else if (act === 'rename') {
       const n = prompt('Name this code', col[i].name);
-      if (n && n.trim()) { col[i].name = n.trim().slice(0, 40); storeCol(col); renderCollection(); }
+      if (n && n.trim()) {
+        col[i].name = n.trim().slice(0, 40); storeCol(col); renderCollection();
+        if (col[i].state && col[i].state.dyn) vaultPut(col[i]);
+      }
     } else if (act === 'dup') {
-      if (col[i].state && col[i].state.dyn) { toast('A dynamic code has one short link, so it can’t be copied.'); return; }
+      if (col[i].state && col[i].state.dyn) { duplicateDynamic(col[i]); return; }
       const copy = clone(col[i]);
       copy.id = Date.now().toString(36); copy.name += ' copy'; copy.ts = Date.now();
       col.splice(i + 1, 0, copy);
@@ -731,7 +753,8 @@
 
   /* The edit key is the only way to manage a dynamic link, so it is kept in three places:
      My codes (localStorage), a separate vault (localStorage) and IndexedDB. Any one of them
-     is enough to bring the others back on the next visit. */
+     is enough to bring the others back on the next visit. The photo and logo behind a dynamic
+     code live in IndexedDB too, so the code can be shown and downloaded exactly as it was made. */
   const VAULT_KEY = 'qrazy.vault.v1';
   const vaultLoad = () => { try { return JSON.parse(localStorage.getItem(VAULT_KEY)) || {}; } catch (e) { return {}; } };
   const vaultStore = v => { try { localStorage.setItem(VAULT_KEY, JSON.stringify(v)); } catch (e) {} };
@@ -739,22 +762,41 @@
   function idb() {
     return new Promise((res, rej) => {
       if (!window.indexedDB) { rej(new Error('no idb')); return; }
-      const r = indexedDB.open('qrazy', 1);
-      r.onupgradeneeded = () => r.result.createObjectStore('vault', { keyPath: 'slug' });
+      const r = indexedDB.open('qrazy', 2);
+      r.onupgradeneeded = () => {
+        const db = r.result;
+        ['vault', 'assets'].forEach(n => { if (!db.objectStoreNames.contains(n)) db.createObjectStore(n, { keyPath: 'slug' }); });
+      };
       r.onsuccess = () => res(r.result);
       r.onerror = () => rej(r.error);
     });
   }
-  async function idbPut(entry) {
-    try { const db = await idb(); db.transaction('vault', 'readwrite').objectStore('vault').put({ slug: entry.state.dyn.slug, entry }); } catch (e) {}
+  async function idbSet(store, rec) {
+    try {
+      const db = await idb();
+      await new Promise((res, rej) => {
+        const tx = db.transaction(store, 'readwrite');
+        tx.objectStore(store).put(rec);
+        tx.oncomplete = res; tx.onerror = () => rej(tx.error); tx.onabort = () => rej(tx.error);
+      });
+      return true;
+    } catch (e) { return false; }
   }
-  async function idbDel(slug) {
-    try { const db = await idb(); db.transaction('vault', 'readwrite').objectStore('vault').delete(slug); } catch (e) {}
+  async function idbRemove(store, slug) {
+    try { const db = await idb(); db.transaction(store, 'readwrite').objectStore(store).delete(slug); } catch (e) {}
   }
-  async function idbAll() {
+  async function idbGet(store, slug) {
     const db = await idb();
     return new Promise((res, rej) => {
-      const q = db.transaction('vault').objectStore('vault').getAll();
+      const q = db.transaction(store).objectStore(store).get(slug);
+      q.onsuccess = () => res(q.result || null);
+      q.onerror = () => rej(q.error);
+    });
+  }
+  async function idbAll(store) {
+    const db = await idb();
+    return new Promise((res, rej) => {
+      const q = db.transaction(store).objectStore(store).getAll();
       q.onsuccess = () => res(q.result || []);
       q.onerror = () => rej(q.error);
     });
@@ -763,24 +805,24 @@
   function vaultPut(entry) {
     entry.upd = Date.now();
     const v = vaultLoad(); v[entry.state.dyn.slug] = entry; vaultStore(v);
-    idbPut(entry);
+    idbSet('vault', { slug: entry.state.dyn.slug, entry });
   }
   function vaultDel(slug) {
     const v = vaultLoad(); delete v[slug]; vaultStore(v);
-    idbDel(slug);
+    idbRemove('vault', slug); idbRemove('assets', slug);
   }
 
   // On every visit: merge the vault and IndexedDB, then put back any dynamic code missing from My codes.
   async function vaultRestore() {
     const all = vaultLoad();
     try {
-      (await idbAll()).forEach(r => {
+      (await idbAll('vault')).forEach(r => {
         const cur = all[r.slug];
         if (!cur || (r.entry.upd || 0) > (cur.upd || 0)) all[r.slug] = r.entry;
       });
     } catch (e) {}
     vaultStore(all);
-    Object.values(all).forEach(idbPut);
+    Object.values(all).forEach(e => idbSet('vault', { slug: e.state.dyn.slug, entry: e }));
     const col = loadCol();
     let changed = false;
     Object.values(all).forEach(e => {
@@ -790,6 +832,57 @@
     if (changed) { storeCol(col); renderCollection(); toast('Restored your dynamic codes.'); }
     // ask the browser not to evict this storage when space runs low
     if (navigator.storage && navigator.storage.persist) navigator.storage.persist().catch(() => {});
+  }
+
+  /* ---- photo + logo behind a dynamic code ---- */
+  function photoData() {
+    if (!photo) return '';
+    const iw = photo.naturalWidth, ih = photo.naturalHeight;
+    const sc = Math.min(1, 1600 / Math.max(iw, ih));
+    const c = document.createElement('canvas');
+    c.width = Math.max(1, Math.round(iw * sc)); c.height = Math.max(1, Math.round(ih * sc));
+    const x = c.getContext('2d');
+    x.fillStyle = '#fff'; x.fillRect(0, 0, c.width, c.height);
+    x.drawImage(photo, 0, 0, c.width, c.height);
+    return c.toDataURL('image/jpeg', 0.88);
+  }
+  async function saveAssets(slug) {
+    const rec = { slug, photo: photoData(), logo: logoData || '' };
+    if (!rec.photo && !rec.logo) { await idbRemove('assets', slug); return; }
+    await idbSet('assets', rec);
+  }
+  function loadImage(src) {
+    return new Promise(res => {
+      if (!src) { res(null); return; }
+      const i = new Image();
+      const t = setTimeout(() => res(null), 4000);
+      i.onload = () => { clearTimeout(t); res(i); };
+      i.onerror = () => { clearTimeout(t); res(null); };
+      i.src = src;
+    });
+  }
+  async function restoreAssets(dyn) {
+    const want = dyn.assets || {};
+    let rec = null;
+    try { rec = await idbGet('assets', dyn.slug); } catch (e) {}
+    const pi = rec ? await loadImage(rec.photo) : null;
+    const li = rec ? await loadImage(rec.logo) : null;
+    if (pi) {
+      photo = pi; photoURL = '';
+      $('#dropMain').textContent = 'Saved photo';
+      $('#dropSub').textContent = 'Click or drop another one to swap it.';
+      $('#drop').classList.add('filled');
+    }
+    if (li) {
+      const cv = document.createElement('canvas');
+      cv.width = li.naturalWidth || li.width || 200; cv.height = li.naturalHeight || li.height || 200;
+      cv.getContext('2d').drawImage(li, 0, 0);
+      logoImg = cv; logoData = rec.logo; eccBefore = 'M';
+      $('#logoMain').textContent = 'Saved logo';
+      $('#logoSub').textContent = 'Click or drop another one to swap it.';
+      $('#logoDrop').classList.add('filled');
+    }
+    if ((want.photo && !pi) || (want.logo && !li)) toast('The saved photo or logo isn’t on this device, so the preview and downloads won’t include it.');
   }
 
   const isDynActive = () => state.type === 'url' && state.dynamic && !!state.dyn;
@@ -805,7 +898,7 @@
     const entry = {
       id: prev ? prev.id : Date.now().toString(36),
       name: name || (prev && prev.name) || host || 'Dynamic link',
-      type: 'Link (dynamic)',
+      type: 'Dynamic link',
       ts: prev ? prev.ts : Date.now(),
       state: clone(state),
       thumb: thumb() || (prev && prev.thumb) || ''
@@ -817,28 +910,77 @@
     return ok;
   }
 
-  // Style changes to a dynamic code are saved by themselves a moment after you stop editing.
-  let autoTimer = 0;
-  function autoSaveDyn() {
-    if (!isDynActive()) return;
-    clearTimeout(autoTimer);
-    autoTimer = setTimeout(() => { if (isDynActive()) upsertDyn(''); }, 700);
+  /* ---- the manage screen (dynamic codes have their own interface) ---- */
+  function instantStamp() {
+    clearTimeout(animTimer); clearTimeout(doneTimer);
+    $('#stage').classList.remove('pending', 'building', 'stamped');
+  }
+
+  function scrollToStudio() { $('#generator').scrollIntoView({ behavior: 'smooth' }); }
+
+  async function openDynamic(item) {
+    const saved = clone(item.state);
+    skipAnim = true;
+    removePhoto(); removeLogo();
+    Object.assign(state, saved);
+    state.fields = Object.assign(clone(DEFAULTS.fields), saved.fields);
+    state.dynamic = true; state.dyn = saved.dyn;
+    manageMode = true;
+    $('#manageUrl').value = state.dyn.url;
+    $('#manageName').value = item.name || '';
+    $('#dynStatsOut').textContent = '';
+    syncUI(); schedule();
+    scrollToStudio();
+    await restoreAssets(state.dyn);
+    syncUI(); schedule();
+    dynStats();
+  }
+
+  // Same design, brand-new short link: the editor opens with everything filled in.
+  function duplicateCurrent() {
+    if (!state.dyn) return;
+    skipAnim = true;
+    state.fields.url = state.dyn.url;
+    state.dyn = null; state.dynamic = true;
+    manageMode = false;
+    syncUI(); schedule();
+    scrollToStudio();
+    toast('Editing a copy. Change anything, then press “Create dynamic link”.');
+  }
+  async function duplicateDynamic(item) {
+    await openDynamic(item);
+    duplicateCurrent();
+  }
+
+  function resetToNew() {
+    manageMode = false;
+    removePhoto(); removeLogo();
+    Object.assign(state, clone(DEFAULTS));
+    eccBefore = 'M';
+    $('#dynStatsOut').textContent = '';
+    syncUI(); schedule();
+    scrollToStudio();
   }
 
   function syncDyn() {
-    const on = state.type === 'url' && state.dynamic;
     $('.dyn-toggle').style.display = state.type === 'url' ? '' : 'none';
-    const box = $('#dynBox');
-    box.hidden = !on;
-    if (!on) return;
-    const has = !!state.dyn;
-    const changed = has && normUrl(state.fields.url) !== state.dyn.url;
-    $('#dynCreate').hidden = has;
-    ['dynUpdate', 'dynStats', 'dynKey', 'dynDelete'].forEach(id => { $('#' + id).hidden = !has; });
-    $('#dynUpdate').disabled = !changed;
-    $('#dynHint').textContent = has
-      ? 'Scanning goes to ' + state.dyn.url + (changed ? '. Press Update to point it at the new link. The printed code never changes.' : '. Edit the link above to change where it points.')
-      : 'This makes a short link (' + location.host + '/r/…). The code you download points at it, so you can change the destination later without reprinting.';
+    const on = state.type === 'url' && state.dynamic && !manageMode;
+    $('#dynBox').hidden = !on;
+    if (on) {
+      $('#dynHint').textContent = 'This makes a short link (' + location.host + '/r/…). The code you download points at it, so you can change the destination later without reprinting.';
+    }
+    $('#managePanel').hidden = !manageMode;
+    if (manageMode && state.dyn) {
+      const link = shortLink(state.dyn.slug);
+      $('#shortOut').value = link;
+      $('#openShort').href = link;
+      const v = normUrl($('#manageUrl').value);
+      const changed = !!v && v !== state.dyn.url;
+      $('#dynUpdate').disabled = !changed;
+      $('#manageHint').textContent = changed
+        ? 'Press Update and every scan goes to the new link. The printed code stays the same.'
+        : 'Scanners land on ' + state.dyn.url;
+    }
   }
 
   async function withBusy(btn, fn) {
@@ -850,29 +992,38 @@
   const dynCreate = () => withBusy($('#dynCreate'), async () => {
     const url = normUrl(state.fields.url);
     if (!url) { toast('Paste the destination link first.'); return; }
-    const d = await api('/api/links', 'POST', { url, name: $('#saveName').value.trim() });
-    state.dyn = { slug: d.slug, token: d.token, url: d.url };
+    const nameIn = $('#saveName');
+    const name = nameIn.value.trim();
+    const d = await api('/api/links', 'POST', { url, name });
+    state.dyn = { slug: d.slug, token: d.token, url: d.url, assets: { photo: !!photo, logo: !!logoImg } };
+    await saveAssets(d.slug);
+    upsertDyn(name);                       // the edit key lives in this browser, so keep it safe straight away
+    nameIn.value = '';
+    manageMode = true;
+    $('#manageUrl').value = state.dyn.url;
+    $('#manageName').value = name || '';
     syncUI(); schedule();
-    upsertDyn($('#saveName').value.trim());   // the edit key lives in this browser, so keep it safe straight away
-    $('#saveName').value = '';
+    scrollToStudio();
     toast('Dynamic link created and saved in this browser.');
+    dynStats();
   });
 
   const dynUpdate = () => withBusy($('#dynUpdate'), async () => {
-    const d = await api('/api/links/' + state.dyn.slug, 'PUT', { url: normUrl(state.fields.url) }, true);
-    state.dyn.url = d.url;
+    const d = await api('/api/links/' + state.dyn.slug, 'PUT', { url: normUrl($('#manageUrl').value) }, true);
+    state.dyn.url = d.url; state.fields.url = d.url;
+    $('#manageUrl').value = d.url;
     upsertDyn('');
-    toast('Destination updated. Existing codes now go there.');
+    toast('Destination updated. Every printed code now goes there.');
   });
 
   const dynDelete = () => withBusy($('#dynDelete'), async () => {
     if (!confirm('Delete this dynamic link? Every printed copy of the code will stop working.')) return;
-    await api('/api/links/' + state.dyn.slug, 'DELETE', null, true);
     const slug = state.dyn.slug;
-    const col = loadCol().filter(x => !(x.state && x.state.dyn && x.state.dyn.slug === slug));
-    storeCol(col); renderCollection(); vaultDel(slug);
-    state.dyn = null; $('#dynStatsOut').hidden = true;
-    syncUI(); schedule();
+    await api('/api/links/' + slug, 'DELETE', null, true);
+    storeCol(loadCol().filter(x => !(x.state && x.state.dyn && x.state.dyn.slug === slug)));
+    vaultDel(slug);
+    renderCollection();
+    resetToNew();
     toast('Deleted.');
   });
 
@@ -881,99 +1032,189 @@
     if (navigator.clipboard) navigator.clipboard.writeText(key).then(() => toast('Edit key copied. Keep it somewhere safe.'), () => toast('Couldn’t copy.'));
   }
 
-  const dynStats = () => withBusy($('#dynStats'), async () => {
-    const tz = -new Date().getTimezoneOffset();   // minutes east of UTC, so days and hours match the owner's clock
-    const s = await api('/api/links/' + state.dyn.slug + '?tz=' + tz, 'GET', null, true);
+  /* ---- stats ---- */
+  const NS = 'http://www.w3.org/2000/svg';
+  const svgEl = (tag, attrs) => { const e = document.createElementNS(NS, tag); for (const k in (attrs || {})) e.setAttribute(k, attrs[k]); return e; };
+  const mk = (tag, cls, text) => { const e = document.createElement(tag); if (cls) e.className = cls; if (text !== undefined) e.textContent = text; return e; };
+
+  function renderStats(s) {
     const out = $('#dynStatsOut');
     out.textContent = '';
-    const el = (tag, cls, text) => { const e = document.createElement(tag); if (cls) e.className = cls; if (text !== undefined) e.textContent = text; return e; };
     const fmtDay = iso => new Date(iso + 'T00:00:00').toLocaleDateString(undefined, { day: 'numeric', month: 'short' });
     const fmtTime = ts => new Date(ts).toLocaleString(undefined, { day: 'numeric', month: 'short', hour: '2-digit', minute: '2-digit' });
+    const hourName = h => (h % 12 || 12) + ' ' + (h < 12 ? 'AM' : 'PM');
+    const cap = t => t.charAt(0).toUpperCase() + t.slice(1);
+    let names = null;
+    try { names = new Intl.DisplayNames(['en'], { type: 'region' }); } catch (e) {}
+    const nm = k => { try { return (names && names.of(k)) || k; } catch (e) { return k; } };
+    const pct = (n, t) => Math.round(n / t * 100) + '%';
 
-    // headline numbers
-    const tiles = el('div', 'tiles');
-    [['Total', s.total], ['Last 24h', s.d1], ['Last 7 days', s.d7], ['Last 30 days', s.d30]].forEach(([k, v]) => {
-      const t = el('div', 'tile'); t.append(el('b', '', String(v)), el('span', '', k)); tiles.appendChild(t);
+    /* ---------- the important part, always visible ---------- */
+    const tiles = mk('div', 'tiles');
+    const trend = (cur, prev) => prev ? (cur >= prev ? '▲ ' : '▼ ') + Math.round(Math.abs(cur - prev) / prev * 100) + '% vs week before' : (cur ? 'new this week' : '');
+    [['Total scans', s.total, 'all time'], ['Last 24 hours', s.d1, ''], ['Last 7 days', s.d7, trend(s.d7, s.p7)], ['Last 30 days', s.d30, '']].forEach(([k, v, hint]) => {
+      const t = mk('div', 'tile');
+      t.append(mk('span', 'k', k), mk('b', '', String(v)), mk('em', '', hint));
+      tiles.appendChild(t);
     });
     out.appendChild(tiles);
 
     if (!s.total) {
-      out.appendChild(el('p', 'empty-stats', 'No scans yet. Scan the code with a phone and press Scan stats again.'));
-      out.hidden = false; return;
+      out.appendChild(mk('p', 'empty-stats', 'No scans yet. Scan the code with a phone, then press Refresh.'));
+      return;
     }
 
-    const peak = s.days.reduce((m, d) => d.n > m.n ? d : m, s.days[0]);
-    const facts = el('p', 'facts');
-    facts.textContent = 'First scan ' + fmtTime(s.first_scan) + '. Latest ' + fmtTime(s.last_scan) +
-      (peak.n ? '. Busiest day ' + fmtDay(peak.date) + ' with ' + peak.n + '.' : '.');
+    // area chart with 7 / 14 / 30 day switch
+    const chartCard = mk('section', 'sc');
+    const head = mk('div', 'sc-head');
+    head.appendChild(mk('h4', '', 'Scans over time'));
+    const seg = mk('div', 'seg');
+    const read = mk('p', 'readout');
+    const wrap = mk('div', 'areawrap');
+    const axis = mk('div', 'axis');
+    let summary = '';
+    function draw(range) {
+      const days = s.days.slice(-range), n = days.length;
+      const max = Math.max(1, ...days.map(d => d.n));
+      const W = 600, H = 140, pad = 10;
+      const x = i => (i + 0.5) * W / n, y = v => H - pad - v / max * (H - pad * 2);
+      wrap.textContent = '';
+      const svg = svgEl('svg', { viewBox: '0 0 ' + W + ' ' + H, preserveAspectRatio: 'none', class: 'area', 'aria-hidden': 'true' });
+      const defs = svgEl('defs');
+      const g = svgEl('linearGradient', { id: 'areaGrad', x1: 0, y1: 0, x2: 0, y2: 1 });
+      g.append(svgEl('stop', { offset: '0', 'stop-color': '#FF6338', 'stop-opacity': '.55' }), svgEl('stop', { offset: '1', 'stop-color': '#FF6338', 'stop-opacity': '0' }));
+      defs.appendChild(g); svg.appendChild(defs);
+      [0, 0.5, 1].forEach(f => { const yy = H - pad - f * (H - pad * 2); svg.appendChild(svgEl('line', { x1: 0, x2: W, y1: yy, y2: yy, class: 'grid' })); });
+      const line = 'M' + days.map((d, i) => x(i).toFixed(1) + ' ' + y(d.n).toFixed(1)).join('L');
+      svg.appendChild(svgEl('path', { d: line + 'L' + x(n - 1).toFixed(1) + ' ' + H + 'L' + x(0).toFixed(1) + ' ' + H + 'Z', fill: 'url(#areaGrad)' }));
+      svg.appendChild(svgEl('path', { d: line, class: 'ln' }));
+      wrap.appendChild(svg);
+      const guide = mk('i', 'guide'), dot = mk('i', 'dot');
+      wrap.append(guide, dot, mk('span', 'ymax', 'max ' + max + '/day'));
+      const hits = mk('div', 'hits');
+      days.forEach((d, i) => {
+        const b = mk('button', 'hit'); b.type = 'button';
+        b.setAttribute('aria-label', fmtDay(d.date) + ': ' + d.n + ' scans');
+        const show = () => {
+          guide.style.left = dot.style.left = ((i + 0.5) / n * 100) + '%';
+          dot.style.top = y(d.n) + 'px';
+          wrap.classList.add('on');
+          read.textContent = fmtDay(d.date) + ' · ' + d.n + (d.n === 1 ? ' scan' : ' scans');
+        };
+        b.addEventListener('mouseenter', show); b.addEventListener('focus', show); b.addEventListener('click', show);
+        hits.appendChild(b);
+      });
+      wrap.appendChild(hits);
+      const total = days.reduce((a, d) => a + d.n, 0);
+      summary = total + (total === 1 ? ' scan' : ' scans') + ' in the last ' + range + ' days';
+      read.textContent = summary;
+      wrap.onmouseleave = () => { wrap.classList.remove('on'); read.textContent = summary; };
+      axis.textContent = '';
+      axis.append(mk('span', '', fmtDay(days[0].date)), mk('span', '', fmtDay(days[Math.floor(n / 2)].date)), mk('span', '', 'Today'));
+    }
+    [7, 14, 30].forEach(r => {
+      const b = mk('button', r === 30 ? 'on' : '', r + 'd'); b.type = 'button';
+      b.addEventListener('click', () => { $$('button', seg).forEach(x => x.classList.toggle('on', x === b)); draw(r); });
+      seg.appendChild(b);
+    });
+    head.appendChild(seg);
+    chartCard.append(head, read, wrap, axis);
+    out.appendChild(chartCard);
+    draw(30);
+
+    // three quick facts
+    const facts = mk('div', 'quick');
+    const fact = (k, v) => { if (!v) return; const f = mk('div', 'fact'); f.append(mk('span', '', k), mk('b', '', v)); facts.appendChild(f); };
+    const cTot = s.countries.reduce((a, r) => a + r.n, 0), dTot = s.devices.reduce((a, r) => a + r.n, 0);
+    fact('Top country', s.countries[0] ? nm(s.countries[0].k) + ' · ' + pct(s.countries[0].n, cTot) : '');
+    fact('Top device', s.devices[0] ? cap(s.devices[0].k) + ' · ' + pct(s.devices[0].n, dTot) : '');
+    const hmax = Math.max(...s.hours);
+    fact('Busiest hour', hmax ? hourName(s.hours.indexOf(hmax)) : '');
     out.appendChild(facts);
 
-    // 30-day chart with a hover/tap readout
-    const card = (title) => { const c = el('section', 'sc'); c.appendChild(el('h4', '', title)); out.appendChild(c); return c; };
-    const dayCard = card('Scans per day, last 30 days');
-    const read = el('p', 'readout', 'Tap a bar to see the day.');
-    const max = Math.max(1, ...s.days.map(d => d.n));
-    const chart = el('div', 'chart');
-    s.days.forEach(d => {
-      const col = el('button', 'col'); col.type = 'button';
-      const bar = el('i', d.n ? 'on' : ''); bar.style.height = d.n ? Math.max(8, Math.round(d.n / max * 100)) + '%' : '3px';
-      col.appendChild(bar);
-      const show = () => { read.textContent = fmtDay(d.date) + ': ' + d.n + (d.n === 1 ? ' scan' : ' scans'); };
-      col.addEventListener('mouseenter', show); col.addEventListener('focus', show); col.addEventListener('click', show);
-      chart.appendChild(col);
-    });
-    const axis = el('div', 'axis');
-    axis.append(el('span', '', fmtDay(s.days[0].date)), el('span', '', 'max ' + max + '/day'), el('span', '', 'today'));
-    dayCard.append(read, chart, axis);
+    /* ---------- everything else, folded away ---------- */
+    const more = mk('details', 'more');
+    more.appendChild(mk('summary', '', 'More details'));
+    const body = mk('div', 'more-body');
+    more.appendChild(body);
+    out.appendChild(more);
+    const card = title => { const c = mk('section', 'sc'); c.appendChild(mk('h4', '', title)); body.appendChild(c); return c; };
 
-    // hour of day
-    const hourCard = card('When people scan (your local time)');
-    const hmax = Math.max(1, ...s.hours);
-    const hchart = el('div', 'chart hours');
-    s.hours.forEach((n, h) => {
-      const col = el('div', 'col'); const bar = el('i', n ? 'on' : '');
-      bar.style.height = n ? Math.max(8, Math.round(n / hmax * 100)) + '%' : '3px';
-      bar.title = String(h).padStart(2, '0') + ':00 · ' + n;
-      col.appendChild(bar); hchart.appendChild(col);
-    });
-    const haxis = el('div', 'axis');
-    ['00:00', '06:00', '12:00', '18:00', '23:00'].forEach(t => haxis.appendChild(el('span', '', t)));
-    hourCard.append(hchart, haxis);
+    if (s.devices.length) {
+      const c = card('Devices');
+      const row = mk('div', 'donut-wrap');
+      const R = 44, C = 2 * Math.PI * R, colors = ['#FF6338', '#171717', '#D6FF43', '#A9B8A0', '#E7D8F7'];
+      const svg = svgEl('svg', { viewBox: '0 0 120 120', width: 120, height: 120, class: 'donut', 'aria-hidden': 'true' });
+      svg.appendChild(svgEl('circle', { cx: 60, cy: 60, r: R, fill: 'none', stroke: 'rgba(23,23,23,.1)', 'stroke-width': 18 }));
+      let off = 0;
+      s.devices.forEach((r, i) => {
+        const len = r.n / dTot * C;
+        svg.appendChild(svgEl('circle', { cx: 60, cy: 60, r: R, fill: 'none', stroke: colors[i % 5], 'stroke-width': 18, 'stroke-dasharray': len + ' ' + (C - len), 'stroke-dashoffset': -off, transform: 'rotate(-90 60 60)' }));
+        off += len;
+      });
+      const mid = svgEl('text', { x: 60, y: 66, 'text-anchor': 'middle', 'font-size': 20, 'font-weight': 700, 'font-family': 'Space Grotesk, sans-serif' });
+      mid.textContent = String(dTot); svg.appendChild(mid);
+      const legend = mk('ul', 'legend');
+      s.devices.forEach((r, i) => {
+        const li = mk('li'); const sw = mk('i'); sw.style.background = colors[i % 5];
+        li.append(sw, mk('span', '', cap(r.k)), mk('em', '', r.n + ' · ' + pct(r.n, dTot)));
+        legend.appendChild(li);
+      });
+      row.append(svg, legend); c.appendChild(row);
+    }
 
-    // breakdowns with proportion bars
-    let names = null;
-    try { names = new Intl.DisplayNames(['en'], { type: 'region' }); } catch (e) {}
-    const nm = k => { try { return (names && names.of(k)) || k; } catch (e) { return k; } };
-    const breakdown = (title, rows, label) => {
+    const bars = (title, rows, label, tot) => {
       if (!rows.length) return;
       const c = card(title);
       const top = rows[0].n;
       rows.forEach(r => {
-        const row = el('div', 'bd');
-        const meta = el('div', 'bd-meta');
-        meta.append(el('span', '', label(r)), el('span', 'num', r.n + ' · ' + Math.round(r.n / s.total * 100) + '%'));
-        const track = el('div', 'track'); const fill = el('i'); fill.style.width = Math.max(4, Math.round(r.n / top * 100)) + '%';
+        const row = mk('div', 'bd');
+        const meta = mk('div', 'bd-meta');
+        meta.append(mk('span', '', label(r)), mk('span', 'num', r.n + ' · ' + pct(r.n, tot)));
+        const track = mk('div', 'track'); const fill = mk('i'); fill.style.width = Math.max(4, Math.round(r.n / top * 100)) + '%';
         track.appendChild(fill); row.append(meta, track); c.appendChild(row);
       });
     };
-    breakdown('Countries', s.countries, r => nm(r.k));
-    breakdown('Regions', s.regions, r => r.region + ', ' + nm(r.k));
-    breakdown('Devices', s.devices, r => r.k.charAt(0).toUpperCase() + r.k.slice(1));
-    breakdown('Systems', s.os, r => r.k);
+    bars('Countries', s.countries, r => nm(r.k), cTot);
+    bars('Regions', s.regions, r => r.region + ', ' + nm(r.k), s.regions.reduce((a, r) => a + r.n, 0));
+    bars('Systems', s.os, r => r.k, s.os.reduce((a, r) => a + r.n, 0));
 
-    // latest scans
+    const hc = card('Time of day (your local time)');
+    const hchart = mk('div', 'chart hours');
+    s.hours.forEach((n, h) => {
+      const col = mk('div', 'col'); const bar = mk('i', n && n === hmax ? 'on peak' : n ? 'on' : '');
+      bar.style.height = n ? Math.max(8, Math.round(n / hmax * 100)) + '%' : '3px';
+      bar.title = String(h).padStart(2, '0') + ':00 · ' + n;
+      col.appendChild(bar); hchart.appendChild(col);
+    });
+    const haxis = mk('div', 'axis');
+    ['12 AM', '6 AM', '12 PM', '6 PM', '11 PM'].forEach(t => haxis.appendChild(mk('span', '', t)));
+    hc.append(hchart, haxis);
+
     if (s.recent.length) {
       const c = card('Latest scans');
-      const ul = el('ul', 'recent');
+      const ul = mk('ul', 'recent');
       s.recent.forEach(r => {
-        const li = el('li');
+        const li = mk('li');
         const where = [r.region, r.country ? nm(r.country) : ''].filter(Boolean).join(', ') || 'Unknown place';
-        li.append(el('span', '', fmtTime(r.ts)), el('span', '', where), el('span', '', [r.device, r.os].filter(Boolean).join(' · ')));
+        li.append(mk('span', '', fmtTime(r.ts)), mk('span', '', where), mk('span', '', [r.device, r.os].filter(Boolean).join(' · ')));
         ul.appendChild(li);
       });
       c.appendChild(ul);
     }
-    out.hidden = false;
+    body.appendChild(mk('p', 'facts', 'First scan ' + fmtTime(s.first_scan) + '. Latest ' + fmtTime(s.last_scan) + '. Bots and link previews are not counted.'));
+  }
+
+  const dynStats = () => withBusy($('#dynStats'), async () => {
+    if (!state.dyn) return;
+    const out = $('#dynStatsOut');
+    if (!out.children.length) out.appendChild(mk('p', 'empty-stats', 'Loading stats…'));
+    const tz = -new Date().getTimezoneOffset();   // minutes east of UTC, so days and hours match the owner's clock
+    const s = await api('/api/links/' + state.dyn.slug + '?tz=' + tz, 'GET', null, true);
+    const keepOpen = out.querySelector('details.more') && out.querySelector('details.more').open;
+    renderStats(s);
+    if (keepOpen) out.querySelector('details.more').open = true;
+    $('#statsAt').textContent = 'Updated ' + new Date().toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' });
   });
 
   /* ---------------------------------------------------------------- presets */
@@ -1047,6 +1288,7 @@
     document.body.classList.toggle('has-logo', !!logoImg);
     const ec = $('[data-chip="ecc"]');
     if (ec) ec.classList.toggle('locked', !!logoImg);
+    document.body.classList.toggle('manage', manageMode);
     syncDyn();
   }
 
@@ -1196,6 +1438,14 @@
     $('#dynStats').addEventListener('click', dynStats);
     $('#dynKey').addEventListener('click', dynKey);
     $('#dynDelete').addEventListener('click', dynDelete);
+    $('#manageUrl').addEventListener('input', syncDyn);
+    $('#manageUrl').addEventListener('keydown', e => { if (e.key === 'Enter' && !$('#dynUpdate').disabled) dynUpdate(); });
+    $('#manageName').addEventListener('change', () => { const n = $('#manageName').value.trim(); if (n) { upsertDyn(n); toast('Renamed.'); } });
+    $('#manageDup').addEventListener('click', duplicateCurrent);
+    $('#manageNew').addEventListener('click', resetToNew);
+    $('#copyShort').addEventListener('click', () => {
+      if (navigator.clipboard) navigator.clipboard.writeText($('#shortOut').value).then(() => toast('Short link copied.'), () => toast('Couldn’t copy.'));
+    });
   }
 
   /* ------------------------------------------------------------------ boot */
@@ -1203,6 +1453,7 @@
     if (typeof qrcode !== 'function') {
       toast('The QR library didn’t load. Check your connection and refresh.');
     }
+    $$('input, select, textarea').forEach((el, i) => { if (!el.id && !el.name) el.name = el.dataset.f || el.dataset.k || 'field' + i; });
     bind();
     syncUI();
     renderCollection();

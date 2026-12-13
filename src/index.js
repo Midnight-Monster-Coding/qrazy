@@ -145,8 +145,8 @@ async function getStats(env, row, tzMin) {
   const off = tzMin * 60000;                 // shift so days/hours follow the owner's clock
   const slug = row.slug;
   const [sum, perDay, perHour, countries, regions, devices, oses, recent] = await env.DB.batch([
-    env.DB.prepare('SELECT COUNT(*) AS total, SUM(ts >= ?) AS d1, SUM(ts >= ?) AS d7, SUM(ts >= ?) AS d30, MIN(ts) AS first_ts, MAX(ts) AS last_ts FROM scans WHERE slug = ?')
-      .bind(now - DAY, now - 7 * DAY, now - 30 * DAY, slug),
+    env.DB.prepare('SELECT COUNT(*) AS total, SUM(ts >= ?) AS d1, SUM(ts >= ?) AS d7, SUM(ts >= ?) AS d30, SUM(ts >= ? AND ts < ?) AS p7, MIN(ts) AS first_ts, MAX(ts) AS last_ts FROM scans WHERE slug = ?')
+      .bind(now - DAY, now - 7 * DAY, now - 30 * DAY, now - 14 * DAY, now - 7 * DAY, slug),
     env.DB.prepare('SELECT CAST((ts + ?) / 86400000 AS INTEGER) AS day, COUNT(*) AS n FROM scans WHERE slug = ? AND ts >= ? GROUP BY day')
       .bind(off, slug, now - 31 * DAY),
     env.DB.prepare('SELECT CAST(((ts + ?) % 86400000) / 3600000 AS INTEGER) AS h, COUNT(*) AS n FROM scans WHERE slug = ? GROUP BY h')
@@ -168,7 +168,7 @@ async function getStats(env, row, tzMin) {
   perHour.results.forEach(r => { if (r.h >= 0 && r.h < 24) hours[r.h] = r.n; });
   return {
     slug, url: row.url, name: row.name, created_at: row.created_at, updated_at: row.updated_at,
-    total: t.total || 0, d1: t.d1 || 0, d7: t.d7 || 0, d30: t.d30 || 0,
+    total: t.total || 0, d1: t.d1 || 0, d7: t.d7 || 0, d30: t.d30 || 0, p7: t.p7 || 0,
     first_scan: t.first_ts || null, last_scan: t.last_ts || null,
     days, hours,
     countries: countries.results, regions: regions.results,

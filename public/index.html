@@ -13,7 +13,7 @@
 <link rel="preconnect" href="https://fonts.googleapis.com">
 <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
 <link href="https://fonts.googleapis.com/css2?family=DM+Sans:wght@400;500;700&family=IBM+Plex+Mono:wght@400;500&family=Space+Grotesk:wght@500;700&display=swap" rel="stylesheet">
-<link rel="stylesheet" href="style.css">
+<link rel="stylesheet" href="style.css?v=5">
 </head>
 <body>
 
@@ -54,6 +54,59 @@
   <!-- ============ EDITOR ============ -->
   <div class="editor">
 
+    <!-- ===== manage screen: only shown for a dynamic code that already exists ===== -->
+    <section class="card manage" id="managePanel" hidden>
+      <div class="manage-head">
+        <span class="pill">⚡ Dynamic</span>
+        <input type="text" id="manageName" maxlength="40" autocomplete="off" placeholder="Name this code" aria-label="Name">
+      </div>
+
+      <div class="field-lab">
+        <span class="label">Short link inside the QR</span>
+        <div class="copy-row">
+          <input type="text" id="shortOut" readonly aria-label="Short link">
+          <button class="btn small" id="copyShort" type="button">Copy</button>
+          <a class="btn small" id="openShort" target="_blank" rel="noopener">Test ↗</a>
+        </div>
+      </div>
+
+      <div class="field-lab">
+        <span class="label">Where it sends people</span>
+        <div class="copy-row">
+          <input type="text" id="manageUrl" inputmode="url" autocomplete="off" spellcheck="false" aria-label="Destination link">
+          <button class="btn small lime" id="dynUpdate" type="button" disabled>Update</button>
+        </div>
+        <p class="hint-line" id="manageHint"></p>
+      </div>
+
+      <p class="locked-note">The design is locked, because this exact code may already be printed. To change colors, photo or logo, duplicate it. That makes a new code with a new short link.</p>
+
+      <label>Download width
+        <select data-k="res">
+          <option value="1080">1080 px — screens</option>
+          <option value="2160">2160 px — sharp</option>
+          <option value="3600">3600 px — print</option>
+        </select>
+      </label>
+
+      <div class="manage-actions">
+        <button class="btn small" id="manageDup" type="button">Duplicate &amp; restyle</button>
+        <button class="btn small" id="manageNew" type="button">+ New code</button>
+      </div>
+
+      <div class="stats-head">
+        <h2 class="label">Scan stats</h2>
+        <span class="stats-at" id="statsAt"></span>
+        <button class="btn small" id="dynStats" type="button">Refresh</button>
+      </div>
+      <div class="dyn-stats" id="dynStatsOut"></div>
+
+      <div class="manage-foot">
+        <button class="btn small" id="dynKey" type="button">Copy edit key</button>
+        <button class="btn small danger" id="dynDelete" type="button">Delete link</button>
+      </div>
+    </section>
+
     <section class="card source">
       <h2 class="label">What are we turning into a QR?</h2>
 
@@ -74,12 +127,7 @@
           <p class="hint-line" id="dynHint"></p>
           <div class="dyn-row">
             <button class="btn small lime" id="dynCreate" type="button">Create dynamic link</button>
-            <button class="btn small lime" id="dynUpdate" type="button">Update destination</button>
-            <button class="btn small" id="dynStats" type="button">Scan stats</button>
-            <button class="btn small" id="dynKey" type="button">Copy edit key</button>
-            <button class="btn small" id="dynDelete" type="button">Delete</button>
           </div>
-          <div class="dyn-stats" id="dynStatsOut" hidden></div>
         </div>
       </div>
 
@@ -350,8 +398,8 @@
 
 <div class="toast" id="toast" role="status" aria-live="polite"></div>
 
-<script src="vendor/qrcode.min.js"></script>
-<script src="vendor/jsQR.min.js"></script>
-<script src="app.js"></script>
+<script src="vendor/qrcode.min.js?v=5"></script>
+<script src="vendor/jsQR.min.js?v=5"></script>
+<script src="app.js?v=5"></script>
 </body>
 </html>
